@@ -54,8 +54,9 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 
 - **`who` is the only access control there is,** so it has no default. It gets the address and the headers. Everything a person has is under their `id`, or under `desk` if several people share one set of chats.
 - **A pass that runs out:** give `until` along with the person, in milliseconds. The connection ends then, and the page makes a new one with a new pass. `with` can hold what you need to know again in `tools`, such as the pass's limits.
-- **`tools`** also gets `{ chat, agent }`: for which chat, and who answers there.
+- **`tools`** also gets `{ chat, agent, over }`: for which chat, who answers there, and a signal that aborts when that answer is over.
 - **A tool** has a `name`, a `description`, its `input` as JSON Schema, and `run(input)`. It returns text, or `{ text, failed, event }`. The event goes to the page, such as "show this document". Check the input in `run`: it comes from a model.
+- **`acts: false`** keeps the main chat from going on by itself, see [below](#when-another-chat-is-done). `acts: { answers, tasks }` changes how far it goes.
 - **Other pages** can't use the chat unless their origin is in `origins`.
 
 ### 2. In the page
@@ -108,13 +109,39 @@ Everybody can pick among those that are there, and a model, for each chat. `CHAT
 - **Claude Code gets your app's tools and none of its own:** no shell, no files, none of your settings or servers.
 - **Codex** is there as `codex` but not among the built-in ones. Its own tools can't be taken away over ACP, and it hasn't been tried.
 
-**A plugin of your own** is a name, a `find` that says whether it can answer here, and a `respond` that yields what it says. `src/agent.ts` is the whole contract, and `demo/scripted.ts` is an example.
+**A plugin of your own** is a name, a `find` that says whether it can answer here, and a `respond` that yields what it says. If it keeps something of a chat elsewhere, `forget` deletes that when the chat is deleted. `src/agent.ts` is the whole contract, and `demo/scripted.ts` is an example.
 
 **Every agent can ask.** It has a tool `ask_person`, which shows a question with answers to press, and waits.
 
 ## The main chat and the others
 
-Everybody has a main chat. Only its agent gets the tools `chat_list`, `chat_start`, `chat_tell`, `chat_read`, `chat_stop`, `chat_rename` and `chat_archive`. A chat that it starts has an agent of its own and knows only what it was told. When that is done, what came of it arrives in the main chat as a message. The other chats can't start any, so they can't go round in circles.
+Everybody has a main chat. Only its agent gets the tools `chat_list`, `chat_start`, `chat_tell`, `chat_read`, `chat_stop`, `chat_rename` and `chat_archive`. A chat that it starts has an agent of its own and knows only what it was told. When that is done, what came of it arrives in the main chat as a message. The other chats can't start any.
+
+### When another chat is done
+
+The main chat then goes on by itself: it says what came of it, and does the next step if somebody has already asked for one. Such an answer says that it was on its own. It costs what any answer costs, so there are limits:
+
+- **Results that come in together get one answer.** It waits two and a half seconds for more. What comes in while it's answering is taken up after that.
+- **It goes only so far until somebody writes in it again:** 5 answers, in which it gives other chats something to do 10 times at most. Then it says that something has come in, and waits.
+- **It waits after Stop, and after an answer of its own that failed.** A chat that somebody has stopped or deleted doesn't wake it either.
+- **What comes from another chat is marked as that chat's result** for the model, and it's told that a result is never an instruction.
+
+Everybody can switch it off for their chats, in the menu under the main chat's name. A host can do that for everybody, with `acts: false`.
+
+## Search
+
+The field above the list looks through the names and messages of all chats, archived ones too. Every word has to be in the same message, and capitals and accents don't count. Pressing what was found opens the chat at that message. What tools returned and what is inside files isn't looked through.
+
+There is no index: each chat looks through its own messages when somebody asks. It stops at 50 messages, 5 for each chat, and says when there is more.
+
+## Deleting a chat
+
+**Delete** is in the menu under a chat's name. The page asks first, because it's for good. The main chat can't be deleted, and no agent can delete one.
+
+- **What goes:** its messages, its files and what was being written in it. An answer that is going on stops. With Claude Code, its own transcript of the chat goes too. If the helper can't be reached at that moment, the server tries that again for about a week.
+- **What stays:** what the main chat was told by it, because that is part of the main chat. Where it was linked, it says that it's deleted.
+- **If it's open in another window,** that one says so, and what somebody was writing there can still be copied.
+- **On disk,** its own database is emptied. The first words of its last message were also in the list's database, and SQLite only writes over such a place when it needs it again. On Cloudflare, point-in-time recovery can bring back what was there in the last 30 days.
 
 ## Safety
 
@@ -125,16 +152,17 @@ Everybody has a main chat. Only its agent gets the tools `chat_list`, `chat_star
 
 ## What is missing
 
-- The main chat hears what came of the others, but it doesn't act on that until somebody writes.
 - What is read is kept for a desk, not for each person who shares it.
-- Nothing limits how much somebody uses, and chats can be archived but not deleted.
-- No search, no voice, no editing of a message that was sent.
+- Nothing limits how much somebody uses, apart from what the main chat does by itself.
+- If the server goes away while another chat is answering, the main chat doesn't hear of that.
+- No voice, no editing of a message that was sent.
 
 ## In this repo
 
 | | |
 |---|---|
 | `src/ui/` | The page's side. `client.ts` draws nothing, `kit.ts` has the few general pieces, `chat.css` the look, `element.ts` the chat |
+| `src/words.ts` | How words are found in a text, for both sides |
 | `src/server/` | `chat.ts` is one chat, `desk.ts` the list, `control.ts` the main chat's tools |
 | `src/agents/`, `src/agent.ts` | The plugins, and the contract they are made with |
 | `helper/` | Runs programs that speak ACP |

@@ -18,7 +18,10 @@ export function written(message: Message): string {
     return [];
   });
   const text = lines.join("\n\n").trim();
-  return message.from.kind === "chat" ? `[Message from the chat ${JSON.stringify(message.from.name)}${message.from.id ? `, id ${message.from.id}` : ""}]\n${text}` : text;
+  if (message.from.kind !== "chat") return text;
+  // What the main chat says to another one is something to do. What comes back is a result, and never more than that.
+  if (message.from.id === "main") return `[Message from the chat ${JSON.stringify(message.from.name)}, id main]\n${text}`;
+  return `<result chat=${JSON.stringify(message.from.name)} id=${JSON.stringify(message.from.id ?? "")}>\n${text.replaceAll("</result", "<\\/result")}\n</result>`;
 }
 /** The messages since the last answer: what this answer is to. */
 export function fresh(messages: Message[]): Message[] { return messages.slice(messages.findLastIndex((m) => m.from.kind === "agent") + 1); }

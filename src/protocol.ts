@@ -51,27 +51,50 @@ export interface Message {
   /** queued: it goes along with the next answer. cut: the server went away in the middle. */
   state: "queued" | "done" | "working" | "stopped" | "failed" | "cut";
   error?: string;
+  /** Nobody had written: the main chat went on by itself, because of what came from another chat. */
+  alone?: boolean;
+}
+
+/** A message that was found, with the words around what was looked for. */
+export interface Hit {
+  chat: string;
+  message: string;
+  seq: number;
+  at: number;
+  from: Message["from"];
+  /** Every second piece is one of the words. */
+  text: string[];
 }
 
 export interface Model { id: string; name: string; about?: string }
 export interface AgentInfo { name: string; label: string }
 export interface Pick { agent: string | null; model: string | null }
+/** Whether the main chat goes on by itself when another chat is done. */
+export interface Acts { /** null: this chat can't, or the host doesn't want it. */ on: boolean | null; /** Something came in, and it waits until somebody writes, because it has gone far enough by itself or was stopped. */ rests: boolean }
 export interface FileInfo { id: string; name: string; mime: string; size: number }
 
 /** To the page, about the list. */
 export type DeskFrame =
   | { t: "desk"; me: { id: string; name: string }; chats: ChatInfo[] }
-  | { t: "chat"; chat: ChatInfo };
+  | { t: "chat"; chat: ChatInfo }
+  /** Somebody has deleted it. */
+  | { t: "gone"; id: string }
+  /** What was found, newest first. `id` is the one that was asked with. */
+  | { t: "found"; id: string; hits: Hit[]; more: boolean };
 /** From the page, about the list. */
 export type DeskAsk =
   | { t: "new"; id: string; name: string }
   | { t: "rename"; id: string; name: string }
   | { t: "archive"; id: string; archived: boolean }
+  /** For good, with everything in it. The page asks first. */
+  | { t: "delete"; id: string }
+  /** Looks through all the chats. The next one takes the place of one that is still going on. */
+  | { t: "find"; id: string; text: string }
   | { t: "read"; id: string; seq: number };
 
 /** To the page, about one chat. */
 export type ChatFrame =
-  | { t: "open"; messages: Message[]; more: boolean; activity: string | null; agents: AgentInfo[]; /** What would have to be there, when nobody can answer. */ needs: string[]; pick: Pick }
+  | { t: "open"; messages: Message[]; more: boolean; activity: string | null; agents: AgentInfo[]; /** What would have to be there, when nobody can answer. */ needs: string[]; pick: Pick; acts: Acts }
   | { t: "older"; messages: Message[]; more: boolean }
   /** A message that is new, or takes the place of the one with its id. */
   | { t: "message"; message: Message }
@@ -79,6 +102,7 @@ export type ChatFrame =
   | { t: "add"; id: string; part: number; text: string }
   | { t: "activity"; text: string | null }
   | { t: "pick"; pick: Pick }
+  | { t: "acts"; acts: Acts }
   | { t: "models"; agent: string; models: Model[]; problem?: string }
   /** For the page around the chat. The component passes it on as an event. */
   | { t: "host"; name: string; detail: unknown };
@@ -89,7 +113,9 @@ export type ChatAsk =
   | { t: "retry" }
   | { t: "answer"; question: string; text: string }
   | { t: "pick"; pick: Pick }
+  /** Whether the main chat goes on by itself. */
+  | { t: "acts"; on: boolean }
   | { t: "models"; agent: string }
   | { t: "older"; before: number };
 
-export const LIMITS = { text: 100_000, context: 20_000, file: 10 * 1024 * 1024, files: 10, name: 80 };
+export const LIMITS = { text: 100_000, context: 20_000, file: 10 * 1024 * 1024, files: 10, name: 80, find: 200 };

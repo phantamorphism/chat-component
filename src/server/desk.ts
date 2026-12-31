@@ -1,7 +1,8 @@
 // The list of somebody's chats. It knows how each one stands, and it is the only one that can make a chat.
 import { DurableObject } from "cloudflare:workers";
 import { LIMITS } from "../protocol";
-import type { ChatInfo, DeskAsk, DeskFrame, Person, Pick as Picked } from "../protocol";
+import type { ChatInfo, DeskAsk, DeskFrame, Hit, Person, Pick as Picked } from "../protocol";
+import { wordsOf } from "../words";
 import { here, protocol, send, UNNAMED } from "./chat";
 import type { ChatEnv } from "./chat";
 
@@ -9,10 +10,20 @@ export const MAIN = "main";
 type Row = { id: string; name: string; state: string; at: number; last: string; seq: number; read: number; archived: number };
 export type Standing = Partial<Pick<ChatInfo, "state" | "at" | "last" | "seq">>;
 
+/** How many messages a search shows, and how many chats it looks through at once. */
+const FOUND = 50, AT_ONCE = 12;
+/** When to try again to clean up after a deleted chat, in seconds. After the last one it's left at that. */
+const AGAIN = [60, 600, 3600, 6 * 3600, 24 * 3600, 7 * 24 * 3600];
+
 export class DeskObject extends DurableObject<ChatEnv> {
+  /** What each page looks for at the moment. */
+  private looking = new WeakMap<WebSocket, string>();
+
   constructor(ctx: DurableObjectState, env: ChatEnv) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'idle', at INTEGER NOT NULL, last TEXT NOT NULL DEFAULT '', seq INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0)");
+    // Deleted chats that aren't cleaned up yet. Only the id is left of them, and that goes too.
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS deleted (id TEXT PRIMARY KEY, tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL)");
   }
   private get desk(): string { return this.ctx.storage.kv.get<string>("desk")!; }
   private chat(id: string) { return this.env.CHATS.getByName(`${this.desk}/${id}`); }
@@ -20,9 +31,10 @@ export class DeskObject extends DurableObject<ChatEnv> {
     return this.ctx.storage.sql.exec<Row>(`SELECT * FROM chats WHERE ${where} ORDER BY id = '${MAIN}' DESC, at DESC`, ...values).toArray()
       .map((r) => ({ ...r, state: r.state as ChatInfo["state"], main: r.id === MAIN, archived: !!r.archived }));
   }
+  private say(frame: DeskFrame): void { for (const socket of this.ctx.getWebSockets()) if (here(socket)) send(socket, frame); }
   private tell(id: string): void {
     const [chat] = this.rows("id = ?", id);
-    if (chat) for (const socket of this.ctx.getWebSockets()) if (here(socket)) send(socket, { t: "chat", chat } satisfies DeskFrame);
+    if (chat) this.say({ t: "chat", chat });
   }
 
   /** The first time anybody comes here, there is a main chat. */
@@ -32,6 +44,7 @@ export class DeskObject extends DurableObject<ChatEnv> {
   }
   /** Twice with one id is once. */
   async make(id: string, name: string): Promise<ChatInfo> {
+    if (this.ctx.storage.sql.exec("SELECT 1 FROM deleted WHERE id = ?", id).toArray().length) throw new Error("This chat was deleted.");
     const called = clean(name);
     await this.chat(id).begin(this.desk, id, called, id === MAIN, this.ctx.storage.kv.get<Picked>("pick"));
     this.ctx.storage.sql.exec("INSERT OR IGNORE INTO chats (id, name, at) VALUES (?, ?, ?)", id, called, Date.now());
@@ -46,13 +59,59 @@ export class DeskObject extends DurableObject<ChatEnv> {
     const [chat] = this.rows("id = ?", id);
     if (!chat || !name.trim()) return;
     this.ctx.storage.sql.exec("UPDATE chats SET name = ? WHERE id = ?", clean(name), id);
-    await this.chat(id).begin(this.desk, id, clean(name), chat.main);
     this.tell(id);
+    await this.chat(id).called(clean(name));
   }
   archive(id: string, archived: boolean): void {
     if (id === MAIN) return;
     this.ctx.storage.sql.exec("UPDATE chats SET archived = ? WHERE id = ?", archived ? 1 : 0, id);
     this.tell(id);
+  }
+  /** For good. It's out of the list at once, and what it kept goes right after. If the server goes away in between, the alarm goes on with it. */
+  async delete(id: string): Promise<void> {
+    const [chat] = this.rows("id = ?", id);
+    if (!chat || chat.main) return;
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec("DELETE FROM chats WHERE id = ?", id);
+      this.ctx.storage.sql.exec("INSERT OR IGNORE INTO deleted (id, next) VALUES (?, ?)", id, Date.now() + AGAIN[0]! * 1000);
+    });
+    this.say({ t: "gone", id });
+    await this.plan();
+    const { owed } = await this.erase(id);
+    // The main chat may have said that it waits for this one. It's told, and doesn't act on it: somebody has just decided that.
+    if (owed) await this.chat(MAIN).hear(crypto.randomUUID(), id, chat.name, "This chat was deleted before it was done.", false, false);
+  }
+  private async erase(id: string, last = false): Promise<{ owed: boolean }> {
+    const { done, owed } = await this.chat(id).erase(last).catch((e) => { console.error(e); return { done: false, owed: false }; });
+    if (done || last) this.ctx.storage.sql.exec("DELETE FROM deleted WHERE id = ?", id);
+    return { owed };
+  }
+  private async plan(): Promise<void> {
+    const [first] = this.ctx.storage.sql.exec<{ next: number }>("SELECT next FROM deleted ORDER BY next LIMIT 1").toArray();
+    if (first) await this.ctx.storage.setAlarm(first.next);
+  }
+  async alarm(): Promise<void> {
+    for (const { id, tries } of this.ctx.storage.sql.exec<{ id: string; tries: number }>("SELECT id, tries FROM deleted WHERE next <= ?", Date.now()).toArray()) {
+      this.ctx.storage.sql.exec("UPDATE deleted SET tries = ?, next = ? WHERE id = ?", tries + 1, Date.now() + (AGAIN[tries + 1] ?? 0) * 1000, id);
+      await this.erase(id, tries + 1 >= AGAIN.length);
+    }
+    await this.plan();
+  }
+
+  /** Looks through the chats, the ones where something happened last first, until there is enough. null: the page looks for something else by now. */
+  private async find(text: string, wanted: () => boolean): Promise<{ hits: Hit[]; more: boolean } | null> {
+    const words = wordsOf(text.slice(0, LIMITS.find)), hits: Hit[] = [];
+    let more = false;
+    if (!words.length) return { hits, more };
+    const ids = this.ctx.storage.sql.exec<{ id: string }>("SELECT id FROM chats WHERE seq > 0 ORDER BY at DESC").toArray().map((r) => r.id);
+    for (let i = 0; i < ids.length; i += AT_ONCE) {
+      if (hits.length >= FOUND) { more = true; break; }
+      const found = await Promise.all(ids.slice(i, i + AT_ONCE).map((id) => this.chat(id).find(words).catch((e) => { console.error(e); return { hits: [], more: false }; })));
+      if (!wanted()) return null;
+      for (const f of found) { hits.push(...f.hits); more ||= f.more; }
+    }
+    hits.sort((a, b) => b.at - a.at);
+    return { hits: hits.slice(0, FOUND), more: more || hits.length > FOUND };
   }
 
   // ---- For the main chat ----
@@ -65,7 +124,7 @@ export class DeskObject extends DurableObject<ChatEnv> {
   async tellChat(id: string, text: string, person: Person): Promise<ChatInfo> {
     const chat = this.known(id);
     if (chat.archived) this.archive(id, false);
-    await this.chat(id).tell(crypto.randomUUID(), text, person);
+    if (!(await this.chat(id).tell(crypto.randomUUID(), text, person))) throw new Error("This chat was deleted.");
     return chat;
   }
   async readChat(id: string, count: number) { this.known(id); return await this.chat(id).last(count); }
@@ -81,8 +140,10 @@ export class DeskObject extends DurableObject<ChatEnv> {
     this.ctx.storage.sql.exec("UPDATE chats SET state = ?, at = ?, last = ?, seq = ? WHERE id = ?", state, at, last, seq, id);
     this.tell(id);
   }
-  /** What came of something the main chat asked for. */
-  async heard(id: string, name: string, text: string, ok: boolean): Promise<void> { await this.chat(MAIN).hear(crypto.randomUUID(), id, name, text, ok); }
+  /** What came of something the main chat asked for. `wakes`: it may act on that by itself. */
+  async heard(id: string, name: string, text: string, ok: boolean, wakes: boolean): Promise<void> {
+    if (this.rows("id = ?", id).length) await this.chat(MAIN).hear(crypto.randomUUID(), id, name, text, ok, wakes);
+  }
 
   // ---- Pages ----
 
@@ -103,6 +164,12 @@ export class DeskObject extends DurableObject<ChatEnv> {
     if (ask.t === "new" && ask.id !== MAIN) await this.make(ask.id, String(ask.name ?? ""));
     else if (ask.t === "rename") await this.rename(ask.id, String(ask.name ?? ""));
     else if (ask.t === "archive") this.archive(ask.id, ask.archived === true);
+    else if (ask.t === "delete") await this.delete(ask.id);
+    else if (ask.t === "find") {
+      this.looking.set(socket, ask.id);
+      const found = await this.find(String(ask.text ?? ""), () => this.looking.get(socket) === ask.id);
+      if (found) send(socket, { t: "found", id: ask.id, ...found } satisfies DeskFrame);
+    }
     else if (ask.t === "read") {
       const { rowsWritten } = this.ctx.storage.sql.exec("UPDATE chats SET read = MIN(seq, ?) WHERE id = ? AND read < MIN(seq, ?)", Number(ask.seq) || 0, ask.id, Number(ask.seq) || 0);
       if (rowsWritten) this.tell(ask.id);

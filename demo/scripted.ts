@@ -14,7 +14,10 @@ async function* respond(turn: Turn): AsyncGenerator<AgentEvent | string> {
   await pause(400, signal);
 
   const starts = [...asked.matchAll(/(?:^|\band\b|[.;\n])\s*start (?:a chat (?:called|named) )?["“]?([^"”:.;\n]{2,40}?)["”]?\s*:\s*([^.;\n]+)/gi)];
-  if (message?.from.kind === "chat") {
+  const done = message ? [] : [...new Set(fresh(turn.messages).filter((m) => m.from.kind === "chat").map((m) => m.from.name))];
+  if (done.length) {
+    yield* say(`${done.length > 1 ? `${done.slice(0, -1).join(", ")} and ${done.at(-1)} are` : `${done[0]} is`} done. A model would say here what came of it, and go on with the next step.`);
+  } else if (message?.from.kind === "chat") {
     yield* say(`A model would work on “${asked}” here. This is a script, so there is nothing to report.`);
   } else if (starts.length && turn.chat.main) {
     yield* say(starts.length === 1 ? "I'll give that a chat of its own." : `I'll give those ${starts.length} a chat each.`);
