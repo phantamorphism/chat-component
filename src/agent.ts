@@ -19,6 +19,8 @@ export interface Found {
   models?(): Promise<Model[]>;
   /** Answers once. Returning means finished, throwing means failed, and people see the error's message. When the signal aborts, somebody pressed Stop. A string is short for a text event. */
   respond(turn: Turn): AsyncIterable<AgentEvent | string>;
+  /** A chat was deleted. `memory` is what this agent kept with it. If something of the chat is kept elsewhere, such as a session on somebody's machine, delete it. Throwing means: ask again later. */
+  forget?(memory: unknown): Promise<void>;
 }
 
 export type AgentEvent =

@@ -1,6 +1,6 @@
 // The page's side of the connection, without anything to look at. A page with an interface of its own can use this and
 // leave the rest. It keeps what is to be sent until the server has it, so going offline loses nothing.
-import type { AgentInfo, ChatAsk, ChatFrame, ChatInfo, DeskAsk, DeskFrame, FileInfo, Message, Model, Pick } from "../protocol";
+import type { Acts, AgentInfo, ChatAsk, ChatFrame, ChatInfo, DeskAsk, DeskFrame, FileInfo, Hit, Message, Model, Pick } from "../protocol";
 
 export interface ClientOptions {
   /** Where the server is, such as "/chat". */
@@ -56,6 +56,9 @@ export class ChatClient extends Store {
   ready = false;
   /** What the server sends for the page around the chat. */
   onhost: (event: { chat: string; name: string; detail: unknown }) => void = () => {};
+  /** Called when a chat was deleted, here or anywhere else. */
+  ongone: (id: string) => void = () => {};
+  private looking: { id: string; resolve(found: { hits: Hit[]; more: boolean } | null): void; reject(e: Error): void } | null = null;
   private wire: Wire<DeskAsk, DeskFrame>;
   private open = new Map<string, OpenChat>();
   private hurry = () => { this.wire.hurry(); for (const chat of this.open.values()) chat.hurry(); };
@@ -63,15 +66,26 @@ export class ChatClient extends Store {
   constructor(readonly options: ClientOptions) {
     super();
     this.options = { ...options, url: options.url.replace(/\/+$/, "") };
-    this.wire = new Wire(`${this.options.url}/live`, this.options, (frame) => this.hear(frame), (live) => { if (live !== this.live) { this.live = live; this.changed(); } });
+    this.wire = new Wire(`${this.options.url}/live`, this.options, (frame) => this.hear(frame), (live) => {
+      if (!live) { this.looking?.reject(new Error("There is no connection.")); this.looking = null; }
+      if (live !== this.live) { this.live = live; this.changed(); }
+    });
     addEventListener("online", this.hurry);
   }
   private hear(frame: DeskFrame): void {
-    if (frame.t === "desk") { this.chats = frame.chats; this.ready = true; }
+    if (frame.t === "found") { if (this.looking?.id === frame.id) { this.looking.resolve(frame); this.looking = null; } return; }
+    if (frame.t === "gone") { this.chats = this.chats.filter((c) => c.id !== frame.id); this.gone(frame.id); }
+    else if (frame.t === "desk") {
+      const before = this.chats;
+      this.chats = frame.chats; this.ready = true;
+      // Deleted while there was no connection.
+      for (const { id } of before) if (!this.get(id)) this.gone(id);
+    }
     else { const at = this.chats.findIndex((c) => c.id === frame.chat.id); if (at < 0) this.chats.push(frame.chat); else this.chats[at] = frame.chat; }
     this.chats.sort((a, b) => Number(b.main) - Number(a.main) || b.at - a.at);
     this.changed();
   }
+  private gone(id: string): void { const chat = this.open.get(id); this.open.delete(id); chat?.end(); this.ongone(id); }
   get(id: string): ChatInfo | undefined { return this.chats.find((c) => c.id === id); }
   /** Chats with something new in them. */
   get unread(): number { return this.chats.filter((c) => !c.archived && c.seq > c.read && c.state !== "working").length; }
@@ -79,6 +93,18 @@ export class ChatClient extends Store {
   create(name = "New chat"): string { const id = crypto.randomUUID(); this.wire.say({ t: "new", id, name }); return id; }
   rename(id: string, name: string): void { this.wire.say({ t: "rename", id, name }); }
   archive(id: string, archived = true): void { this.wire.say({ t: "archive", id, archived }); }
+  /** Deletes a chat for good, so ask first. false: there is no connection, and nothing was deleted. */
+  delete(id: string): boolean { return this.wire.say({ t: "delete", id }); }
+  /** Looks for messages in all chats with all of these words. null: something else was looked for before this was done. */
+  find(text: string): Promise<{ hits: Hit[]; more: boolean } | null> {
+    this.looking?.resolve(null);
+    this.looking = null;
+    return new Promise((resolve, reject) => {
+      const id = crypto.randomUUID();
+      if (!this.wire.say({ t: "find", id, text })) return reject(new Error("There is no connection."));
+      this.looking = { id, resolve, reject };
+    });
+  }
   read(id: string, seq: number): void { this.wire.say({ t: "read", id, seq }); }
 
   chat(id: string): OpenChat {
@@ -101,8 +127,14 @@ export class OpenChat extends Store {
   needs: string[] = [];
   pick: Pick = { agent: null, model: null };
   models = new Map<string, { models: Model[]; problem?: string }>();
+  /** Whether this one goes on by itself when another chat is done. Only the main chat can. */
+  acts: Acts = { on: null, rests: false };
   live = false;
   ready = false;
+  /** Somebody has deleted it. Nothing comes any more, and nothing can be sent. */
+  gone = false;
+  /** Older messages have been asked for, before this number. */
+  private asked = 0;
   private wire: Wire<ChatAsk, ChatFrame>;
 
   constructor(readonly id: string, private client: ChatClient) {
@@ -117,13 +149,15 @@ export class OpenChat extends Store {
   private hear(frame: ChatFrame): void {
     switch (frame.t) {
       case "open": {
-        const { messages, more, activity, agents, needs, pick } = frame;
-        Object.assign(this, { messages, more, activity, agents, needs, pick, ready: true });
+        const { messages, more, activity, agents, needs, pick, acts } = frame;
+        Object.assign(this, { messages, more, activity, agents, needs, pick, acts, asked: 0, ready: true });
         this.unsent = this.unsent.filter((u) => !messages.some((m) => m.id === u.id));
         for (const ask of this.unsent) this.wire.say(ask);
         break;
       }
-      case "older": this.messages = [...frame.messages, ...this.messages]; this.more = frame.more; break;
+      case "older":
+        if (frame.messages.length && this.messages.some((m) => m.seq === frame.messages[0]!.seq)) return;
+        this.messages = [...frame.messages, ...this.messages]; this.more = frame.more; break;
       case "message": {
         const { message } = frame;
         this.unsent = this.unsent.filter((u) => u.id !== message.id);
@@ -140,6 +174,7 @@ export class OpenChat extends Store {
       }
       case "activity": this.activity = frame.text; break;
       case "pick": this.pick = frame.pick; break;
+      case "acts": this.acts = frame.acts; break;
       case "models": this.models.set(frame.agent, frame); break;
       case "host": this.client.onhost({ chat: this.id, name: frame.name, detail: frame.detail }); return;
     }
@@ -154,11 +189,15 @@ export class OpenChat extends Store {
   stop(): void { this.wire.say({ t: "stop" }); }
   retry(): void { this.wire.say({ t: "retry" }); }
   answer(question: string, text: string): void { this.wire.say({ t: "answer", question, text }); }
+  /** Whether the main chat may go on by itself. */
+  act(on: boolean): void { this.wire.say({ t: "acts", on }); }
   choose(pick: Pick): void { this.wire.say({ t: "pick", pick }); }
   askModels(agent: string): void { this.wire.say({ t: "models", agent }); }
-  older(): void { const [first] = this.messages; if (first && this.more) this.wire.say({ t: "older", before: first.seq }); }
+  older(): void { const [first] = this.messages; if (first && this.more && this.asked !== first.seq && this.wire.say({ t: "older", before: first.seq })) this.asked = first.seq; }
   hurry(): void { this.wire.hurry(); }
   close(): void { this.wire.close(); }
+  /** It was deleted. */
+  end(): void { this.close(); Object.assign(this, { gone: true, messages: [], unsent: [], more: false, activity: null }); this.changed(); }
 
   private async headers(): Promise<Record<string, string>> { const pass = await this.client.options.pass?.(); return pass ? { authorization: `Bearer ${pass}` } : {}; }
   async upload(file: File): Promise<FileInfo> {

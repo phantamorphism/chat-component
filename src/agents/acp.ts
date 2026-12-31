@@ -16,7 +16,7 @@ export interface AcpOptions {
   mode?: string;
 }
 type Json = Record<string, any>;
-interface Remembered { session: string; cwd: string; model?: string | null }
+interface Remembered { session: string; cwd: string; model?: string | null; /** Sessions of this chat that it could not go on with. */ past?: string[] }
 
 /** Reaches the helper: at an address with a secret, or over a binding to it. */
 function helperOf(env: Env) {
@@ -48,6 +48,12 @@ export function acp(options: AcpOptions): Agent {
           try { return modelsOf((await line.start([], "")).configOptions); } finally { line.close(); }
         },
         respond: (turn) => respond(helper, options, turn),
+        async forget(memory) {
+          const { session, past = [] } = (memory ?? {}) as Partial<Remembered>;
+          if (!session) return;
+          const line = await Line.open(helper, options, AbortSignal.timeout(30_000));
+          try { await line.forget([...past, session]); } finally { line.close(); }
+        },
       };
     },
   };
@@ -68,7 +74,8 @@ async function* respond(helper: Helper, options: AcpOptions, turn: Turn): AsyncG
     }
     // A session that goes on knows what was said. A new one hears it once, as text.
     const news = fresh(turn.messages), earlier = resumed ? [] : turn.messages.slice(0, turn.messages.length - news.length);
-    turn.memory.set({ session, cwd: line.cwd, model: turn.model } satisfies Remembered);
+    const past = [...before?.past ?? [], ...(before && before.session !== session ? [before.session] : [])];
+    turn.memory.set({ session, cwd: line.cwd, model: turn.model, ...(past.length && { past }) } satisfies Remembered);
     const done = line.ask("session/prompt", { sessionId: session, prompt: await prompt(turn, earlier, news, line.takes) });
     const halt = () => line.tell("session/cancel", { sessionId: session });
     signal.addEventListener("abort", halt);
@@ -145,6 +152,9 @@ class Line {
     if (options.mode && mode && mode.currentValue !== options.mode && mode.options?.some((o: Json) => o.value === options.mode)) await this.ask("session/set_config_option", { sessionId: made!.sessionId, configId: mode.id, value: options.mode });
     return { session: made!.sessionId, resumed: made!.resumed === true, configOptions: made!.configOptions };
   }
+
+  /** Deletes what the agent has kept of these sessions, if it can. */
+  async forget(sessions: string[]): Promise<void> { if (this.able.sessionCapabilities?.delete) for (const sessionId of sessions) await this.ask("session/delete", { sessionId }); }
 
   ask(method: string, params: Json): Promise<any> {
     const id = this.next++;
