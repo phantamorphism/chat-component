@@ -1,0 +1,15 @@
+{
+  "name": "chat-component-demo",
+  "main": "demo/worker.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "send_metrics": false,
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "durable_objects": { "bindings": [
+    { "name": "CHATS", "class_name": "Chat" },
+    { "name": "CHAT_DESKS", "class_name": "Desk" },
+    { "name": "NOTES", "class_name": "Note" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Chat", "Desk", "Note"] }],
+  "dev": { "ip": "127.0.0.1", "port": 8801 }
+}

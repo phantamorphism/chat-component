@@ -1,0 +1,87 @@
+// The server side: hand it to a Worker, under any path. See README.md.
+import type { Agent, Tool } from "../agent";
+import type { Person } from "../protocol";
+import ui from "../ui.gen";
+import { ChatObject } from "./chat";
+import type { ChatEnv, Setup } from "./chat";
+import { DeskObject, MAIN } from "./desk";
+
+export type * from "../agent";
+export type * from "../protocol";
+export type { ChatEnv } from "./chat";
+
+export interface ServeOptions<E = any> {
+  /** Where it is, such as "/chat". */
+  path?: string;
+  /** Who asks, or null to refuse. The chat has no sign-in of its own, so there is no default. A pass that the page gives comes as `Authorization: Bearer`. */
+  who(request: Request, env: E): Promise<Person | null> | Person | null;
+  /** What can answer, in the order in which they are asked whether they can. */
+  agents: Agent[];
+  /** What whoever answers can do in the host, in the name of this person. */
+  tools?(person: Person, env: E): Tool[] | Promise<Tool[]>;
+  /** What the model should know about the host. */
+  instructions?: string | ((person: Person, env: E) => string);
+  /** Origins of other pages that may use it. Its own always may. */
+  origins?: string[];
+}
+export interface Served {
+  fetch(request: Request, env: ChatEnv): Promise<Response>;
+  /** Export a class made from each, bound as CHATS and CHAT_DESKS. */
+  Chat: new (ctx: DurableObjectState, env: any) => ChatObject & { setup: any };
+  Desk: new (ctx: DurableObjectState, env: any) => DeskObject;
+}
+
+const refuse = (status: number, text: string) => Response.json({ text }, { status });
+
+export function serveChat(options: ServeOptions): Served {
+  const { path = "/chat", who, agents, origins = [] } = options;
+  const setup: Setup = {
+    agents, tools: options.tools ?? (() => []),
+    instructions: (person, env) => (typeof options.instructions === "function" ? options.instructions(person, env) : options.instructions ?? ""),
+  };
+  class Chat extends ChatObject { setup = setup; }
+
+  return {
+    Chat, Desk: DeskObject,
+    async fetch(request, env) {
+      const url = new URL(request.url);
+      if (!url.pathname.startsWith(`${path}/`)) return refuse(404, "There is nothing here.");
+      const [what, chat, file, ...more] = url.pathname.slice(path.length + 1).split("/");
+      // The script is the same for everybody, and other pages load it before anybody has signed in.
+      if (what === "chat.js" && !chat) return new Response(ui, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "access-control-allow-origin": "*", "x-content-type-options": "nosniff" } });
+
+      // Any page can open a WebSocket to any address, with the cookies for that address. The browser says which page it was.
+      const origin = request.headers.get("origin"), theirs = origin !== null && origin !== url.origin;
+      if (theirs && !origins.includes(origin)) return refuse(403, "This page may not use the chat.");
+      const cors = (response: Response) => {
+        if (!theirs) return response;
+        const headers = new Headers(response.headers);
+        for (const [name, value] of Object.entries({ "access-control-allow-origin": origin, "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST", vary: "origin" })) headers.set(name, value);
+        return new Response(response.body, { status: response.status, headers });
+      };
+      if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
+
+      const live = request.headers.get("upgrade")?.toLowerCase() === "websocket", headers = new Headers(request.headers);
+      // A browser can't put a header on a WebSocket, so the pass comes as one of its protocols.
+      const pass = live && /(?:^|,\s*)pass\.([\w.~+/=-]+)/.exec(headers.get("sec-websocket-protocol") ?? "")?.[1];
+      if (pass) headers.set("authorization", `Bearer ${pass}`);
+      // Only the address and the headers: a body can be read once, and the chat needs it.
+      const person = await who(new Request(request.url, { headers }), env);
+      if (!person) return cors(refuse(401, "Nobody is signed in."));
+      const desk = person.desk ?? `person:${person.id}`;
+      if (desk.includes("/")) throw new Error("A desk's name can't have a slash in it.");
+      headers.set("x-chat-person", encodeURIComponent(JSON.stringify({ id: person.id, name: person.name, desk })));
+
+      if (what === "live" && live && more.length === 0 && !file) {
+        const at = env.CHAT_DESKS.getByName(desk);
+        if (!chat || chat === MAIN) await at.open(desk);
+        if (chat) return env.CHATS.getByName(`${desk}/${chat}`).fetch(new Request(request, { headers }));
+        return at.fetch(new Request(request, { headers }));
+      }
+      if (what === "files" && chat && !live && more.length === 0 && (request.method === "GET" ? !!file : request.method === "POST" && !file)) {
+        return cors(await env.CHATS.getByName(`${desk}/${chat}`).fetch(new Request(request, { headers })));
+      }
+      return cors(refuse(404, "There is nothing here."));
+    },
+  };
+}
