@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/phantamorphism/workerd-desktop/main/app.schema.json",
+  "id": "phantamorphism.chat-component",
+  "name": "Chat component",
+  "description": "A note with the chat beside it, to try the chat component.",
+  "version": "0.1.0",
+  "compatibilityDate": "2026-08-01",
+  "workers": {
+    "web": {
+      "main": "demo/worker.ts",
+      "compatibilityFlags": ["nodejs_compat"],
+      "objects": { "Chat": {}, "Desk": {}, "Note": {} },
+      "bindings": {
+        "CHATS": { "object": "Chat" },
+        "CHAT_DESKS": { "object": "Desk" },
+        "NOTES": { "object": "Note" },
+        "CHAT_HELPER": { "service": "helper" },
+        "ANTHROPIC_API_KEY": { "secret": "ANTHROPIC_API_KEY" },
+        "OPENAI_API_KEY": { "secret": "OPENAI_API_KEY" },
+        "OPENAI_BASE_URL": { "secret": "OPENAI_BASE_URL" },
+        "OPENROUTER_API_KEY": { "secret": "OPENROUTER_API_KEY" }
+      }
+    }
+  },
+  "services": { "helper": { "command": ["/bin/sh", "./scripts/cell-helper.sh"] } },
+  "windows": { "main": { "title": "Chat component", "width": 1280, "height": 820 } }
+}

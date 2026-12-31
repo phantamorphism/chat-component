@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+src/ui.gen.ts
+types/worker.gen.d.ts
