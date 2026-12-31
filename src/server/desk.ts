@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { LIMITS } from "../protocol";
 import type { ChatInfo, DeskAsk, DeskFrame, Person, Pick as Picked } from "../protocol";
-import { protocol, send, UNNAMED } from "./chat";
+import { here, protocol, send, UNNAMED } from "./chat";
 import type { ChatEnv } from "./chat";
 
 export const MAIN = "main";
@@ -22,7 +22,7 @@ export class DeskObject extends DurableObject<ChatEnv> {
   }
   private tell(id: string): void {
     const [chat] = this.rows("id = ?", id);
-    if (chat) for (const socket of this.ctx.getWebSockets()) send(socket, { t: "chat", chat } satisfies DeskFrame);
+    if (chat) for (const socket of this.ctx.getWebSockets()) if (here(socket)) send(socket, { t: "chat", chat } satisfies DeskFrame);
   }
 
   /** The first time anybody comes here, there is a main chat. */
@@ -90,10 +90,12 @@ export class DeskObject extends DurableObject<ChatEnv> {
     const person = JSON.parse(decodeURIComponent(request.headers.get("x-chat-person")!)) as Person;
     const [theirs, ours] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(ours);
+    ours.serializeAttachment(person);
     send(ours, { t: "desk", me: { id: person.id, name: person.name }, chats: this.rows() } satisfies DeskFrame);
     return new Response(null, { status: 101, webSocket: theirs, headers: protocol(request) });
   }
-  async webSocketMessage(_socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+  async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    if (!here(socket)) return;
     if (typeof data !== "string" || data.length > 10_000) return;
     let ask: DeskAsk;
     try { ask = JSON.parse(data); } catch { return; }

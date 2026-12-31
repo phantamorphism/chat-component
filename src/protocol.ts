@@ -1,7 +1,16 @@
 // What goes between the component in the page and its server. Types only, so both sides and a host can import them.
 
 /** Who somebody is. The host says so, see `who` in serveChat. */
-export interface Person { id: string; name: string; /** The set of chats they see. Their own if left out, so people who share one name the same. */ desk?: string }
+export interface Person {
+  id: string;
+  name: string;
+  /** The set of chats they see. Their own if left out, so people who share one name the same. */
+  desk?: string;
+  /** When who they are has to be shown again, in milliseconds, such as when their pass runs out. The page then connects anew, and nothing that is being written is lost. */
+  until?: number;
+  /** Whatever the host needs to know again in `tools`, such as what this person's pass is limited to. It is kept with the chat and never sent to a page. Put no secrets in it. */
+  with?: unknown;
+}
 
 export type ChatState = "idle" | "working" | "waiting" | "failed";
 /** A chat as the list shows it. */

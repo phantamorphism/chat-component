@@ -3,12 +3,12 @@ import type { Agent, Tool } from "../agent";
 import type { Person } from "../protocol";
 import ui from "../ui.gen";
 import { ChatObject } from "./chat";
-import type { ChatEnv, Setup } from "./chat";
+import type { About, ChatEnv, Setup } from "./chat";
 import { DeskObject, MAIN } from "./desk";
 
 export type * from "../agent";
 export type * from "../protocol";
-export type { ChatEnv } from "./chat";
+export type { About, ChatEnv } from "./chat";
 
 export interface ServeOptions<E = any> {
   /** Where it is, such as "/chat". */
@@ -17,8 +17,8 @@ export interface ServeOptions<E = any> {
   who(request: Request, env: E): Promise<Person | null> | Person | null;
   /** What can answer, in the order in which they are asked whether they can. */
   agents: Agent[];
-  /** What whoever answers can do in the host, in the name of this person. */
-  tools?(person: Person, env: E): Tool[] | Promise<Tool[]>;
+  /** What whoever answers can do in the host, in the name of this person. Asked anew for each answer. */
+  tools?(person: Person, env: E, about: About): Tool[] | Promise<Tool[]>;
   /** What the model should know about the host. */
   instructions?: string | ((person: Person, env: E) => string);
   /** Origins of other pages that may use it. Its own always may. */
@@ -70,8 +70,10 @@ export function serveChat(options: ServeOptions): Served {
       if (!person) return cors(refuse(401, "Nobody is signed in."));
       const desk = person.desk ?? `person:${person.id}`;
       if (desk.includes("/")) throw new Error("A desk's name can't have a slash in it.");
-      headers.set("x-chat-person", encodeURIComponent(JSON.stringify({ id: person.id, name: person.name, desk })));
+      headers.set("x-chat-person", encodeURIComponent(JSON.stringify({ ...person, desk })));
 
+      // For a page that wants to know whether there is a chat for this person, before it shows one.
+      if (what === "me" && !chat && !live && request.method === "GET") return cors(Response.json({ id: person.id, name: person.name }, { headers: { "cache-control": "no-store" } }));
       if (what === "live" && live && more.length === 0 && !file) {
         const at = env.CHAT_DESKS.getByName(desk);
         if (!chat || chat === MAIN) await at.open(desk);

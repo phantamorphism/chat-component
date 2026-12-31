@@ -9,7 +9,8 @@ const results = (m) => (Array.isArray(last(m).content) ? last(m).content.filter(
 /** Writes the note when it is asked to, under whatever name the tool has. */
 const writer = (m) => {
   const tool = m.tools?.find((t) => t.name.endsWith("note_write"));
-  if (results(m).length) return { text: "It is **done**." };
+  if (results(m).length) return { text: /They answered/.test(JSON.stringify(results(m))) ? `So it is ${/They answered: (\w+)/.exec(JSON.stringify(results(m)))[1]}.` : "It is **done**." };
+  if (/ask me first/i.test(textOf(last(m).content))) return { tool: "ask_person", input: { question: "Which one?", options: ["This", 5, "That"] } };
   if (tool && /write hello/i.test(m.messages.filter((x) => x.role === "user").map((x) => textOf(x.content)).at(-1))) return { tool: tool.name, input: { text: "Hello from the model" } };
   return { text: `You said ${textOf(last(m).content).length} characters.`, slow: 5 };
 };
@@ -43,6 +44,15 @@ test("Claude over the API uses the host's tools, remembers what was said, and ge
   const { messages } = ai.asked.at(-1);
   assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user"]);
   assert.equal(messages[2].content[0].type, "image");
+});
+
+test("a model asks the person, and goes on with the answer in the same reply", async () => {
+  const page = await chatWith("anthropic");
+  page.send("Ask me first");
+  const question = await until("it asks", () => page.messages.at(-1)?.parts.find((p) => p.type === "question"));
+  assert.deepEqual([question.text, question.options, question.free], ["Which one?", ["This", "That"], true]);
+  page.say({ t: "answer", question: question.id, text: "That" });
+  assert.equal(page.text(await page.done()), "So it is That.");
 });
 
 test("the models to pick from come from the agent, and the one picked is used", async () => {

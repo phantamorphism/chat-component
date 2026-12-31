@@ -53,6 +53,8 @@ if (new URL(request.url).pathname.startsWith("/chat/")) return chat.fetch(reques
 The binding names are fixed. In Cell, the same two go under `objects` and `bindings`, see `app.json`.
 
 - **`who` is the only access control there is,** so it has no default. It gets the address and the headers. Everything a person has is under their `id`, or under `desk` if several people share one set of chats.
+- **A pass that runs out:** give `until` along with the person, in milliseconds. The connection ends then, and the page makes a new one with a new pass. `with` can hold what you need to know again in `tools`, such as the pass's limits.
+- **`tools`** also gets `{ chat, agent }`: for which chat, and who answers there.
 - **A tool** has a `name`, a `description`, its `input` as JSON Schema, and `run(input)`. It returns text, or `{ text, failed, event }`. The event goes to the page, such as "show this document". Check the input in `run`: it comes from a model.
 - **Other pages** can't use the chat unless their origin is in `origins`.
 
@@ -83,7 +85,9 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 
 **As a sidebar** it stands beside your page if its parent is a flex box or a grid. Otherwise it lies over the page.
 
-**Colors and type** are CSS variables on `chat-box` or anything around it: `--chat-bg`, `--chat-side`, `--chat-ink`, `--chat-soft`, `--chat-line`, `--chat-accent`, `--chat-on-accent`, `--chat-mine`, `--chat-bad`, `--chat-wait`, `--chat-radius`, `--chat-font`, `--chat-mono`, `--chat-size`.
+**Colors and type** are CSS variables on `chat-box` or anything around it: `--chat-bg`, `--chat-side`, `--chat-ink`, `--chat-soft`, `--chat-line`, `--chat-accent`, `--chat-on-accent`, `--chat-mine`, `--chat-bad`, `--chat-wait`, `--chat-radius`, `--chat-font`, `--chat-mono`, `--chat-size`. `--chat-width` is how wide the sidebar starts, and `--chat-end` how far the floating chat is from the edge.
+
+**Whether somebody may use it:** `GET /chat/me` says who they are, or answers 401. Ask before you put the element in, if some people in your app get no chat.
 
 **For an interface of your own,** import `ChatClient` from `chat-component`. It has the connection and everything that is known, and draws nothing.
 
@@ -105,6 +109,8 @@ Everybody can pick among those that are there, and a model, for each chat. `CHAT
 - **Codex** is there as `codex` but not among the built-in ones. Its own tools can't be taken away over ACP, and it hasn't been tried.
 
 **A plugin of your own** is a name, a `find` that says whether it can answer here, and a `respond` that yields what it says. `src/agent.ts` is the whole contract, and `demo/scripted.ts` is an example.
+
+**Every agent can ask.** It has a tool `ask_person`, which shows a question with answers to press, and waits.
 
 ## The main chat and the others
 

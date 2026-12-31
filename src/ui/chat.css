@@ -14,6 +14,7 @@
   --font: var(--chat-font, system-ui, -apple-system, "Segoe UI", sans-serif);
   --mono: var(--chat-mono, ui-monospace, "SF Mono", Menlo, monospace);
   --size: var(--chat-size, 15px);
+  --end: var(--chat-end, 20px);
   display: contents;
   color-scheme: light dark;
 }
@@ -42,15 +43,15 @@ ul, ol { list-style: none; }
 :host([form="page"]) .panel { width: 100%; height: 100%; }
 :host([form="page"]) { display: block; height: 100%; }
 
-.launcher { position: fixed; inset-block-end: max(20px, env(safe-area-inset-bottom)); inset-inline-end: 20px; z-index: 2147483000; width: 54px; height: 54px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 5px rgb(0 0 0 / .18), 0 8px 24px rgb(0 0 0 / .16); transition: transform .15s; }
+.launcher { position: fixed; inset-block-end: max(20px, env(safe-area-inset-bottom)); inset-inline-end: var(--end); z-index: 2147483000; width: 54px; height: 54px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 5px rgb(0 0 0 / .18), 0 8px 24px rgb(0 0 0 / .16); transition: transform .15s; }
 .launcher:hover { transform: scale(1.05); }
 .launcher .icon { width: 25px; height: 25px; }
 .count { position: absolute; inset-block-start: -3px; inset-inline-end: -3px; min-width: 21px; height: 21px; padding: 0 6px; border-radius: 11px; background: var(--bad); color: var(--bg); font: 600 12px/21px var(--font); text-align: center; }
 
-:host(:not([form="sidebar"], [form="page"])) .panel { position: fixed; z-index: 2147483000; inset-inline-end: 20px; inset-block-end: 88px; width: min(400px, 100vw - 40px); height: min(640px, 100dvh - 112px); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 12px rgb(0 0 0 / .08), 0 18px 48px rgb(0 0 0 / .18); transform-origin: calc(100% - 27px) calc(100% + 40px); transition: transform .18s cubic-bezier(.2, .8, .3, 1), opacity .14s, visibility 0s; }
+:host(:not([form="sidebar"], [form="page"])) .panel { position: fixed; z-index: 2147483000; inset-inline-end: var(--end); inset-block-end: 88px; width: min(400px, 100vw - 40px); height: min(640px, 100dvh - 112px); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 12px rgb(0 0 0 / .08), 0 18px 48px rgb(0 0 0 / .18); transform-origin: calc(100% - 27px) calc(100% + 40px); transition: transform .18s cubic-bezier(.2, .8, .3, 1), opacity .14s, visibility 0s; }
 :host(:not([form="sidebar"], [form="page"], [open])) .panel { transform: scale(.3); opacity: 0; visibility: hidden; transition: transform .16s ease-in, opacity .14s, visibility 0s .16s; }
 
-:host([form="sidebar"]) .panel { position: fixed; z-index: 2147483000; inset-block: 0; inset-inline-end: 0; width: min(var(--width, 640px), 100vw); border-inline-start: 1px solid var(--line); box-shadow: 0 0 40px rgb(0 0 0 / .12); }
+:host([form="sidebar"]) .panel { position: fixed; z-index: 2147483000; inset-block: 0; inset-inline-end: 0; width: min(var(--width, var(--chat-width, 640px)), 100vw); border-inline-start: 1px solid var(--line); box-shadow: 0 0 40px rgb(0 0 0 / .12); }
 :host([form="sidebar"].beside) .panel { position: relative; z-index: auto; inset: auto; height: 100%; max-width: 65vw; flex: none; box-shadow: none; }
 :host([form="sidebar"]:not([open])) .panel { display: none; }
 .edge { display: none; }
