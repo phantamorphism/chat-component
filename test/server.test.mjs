@@ -92,6 +92,11 @@ test("files go up and come back, and a page never runs one", async () => {
   assert.match(main.text(await main.done()), /got your file/);
 });
 
+test("a page can ask whether there is a chat for somebody", async () => {
+  assert.deepEqual(await (await fetch(`${it.base}/chat/me`)).json(), { id: "me", name: "Me" });
+  assert.equal((await fetch(`${it.base.replace("localhost", "127.0.0.1")}/chat/me`, { headers: { origin: "http://elsewhere.test" } })).status, 403);
+});
+
 test("nobody gets in from another page, and no chat is there that nobody made", async () => {
   await assert.rejects(it.connect("", { origin: "http://evil.example" }));
   await assert.rejects(it.connect("/main", { origin: "http://evil.example" }));

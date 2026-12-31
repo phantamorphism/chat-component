@@ -6,6 +6,12 @@ export const fold = (text: string): string => text.normalize("NFD").replace(/\p{
 export const wordsOf = (query: string): string[] => [...new Set(fold(query).split(/\s+/).filter(Boolean))].slice(0, 10);
 export const has = (text: string, words: string[]): boolean => { const all = fold(text); return words.length > 0 && words.every((w) => all.includes(w)); };
 
+/** Markdown as one reads it, for a line where nothing is drawn. Only the marks go, so an asterisk between numbers stays, and so does what is no Markdown. */
+export const unmarked = (text: string): string => text
+  .replace(/^[ \t]*(?:```.*|\|?[ \t]*:?-{3,}:?[ \t]*(?:\|.*)?)$/gm, "").replace(/^[ \t]*(?:#{1,6}|>+|[-*+]|\d+\.)[ \t]+/gm, "").replace(/`/g, "")
+  .replace(/!?\[([^\][\n]*)\]\([^()\s]*\)/g, "$1").replace(/(^|[\s([{"'“‘|])[*~]{1,3}(?=\S)/gm, "$1").replace(/(?<=\S)[*~]{1,3}(?=$|[\s.,;:!?)\]}"'”’|])/gm, "")
+  .replace(/^[ \t]*\||\|[ \t]*$/gm, "").replace(/[ \t]+\|[ \t]+/g, " · ");
+
 /** The piece of a text around the first word that was found, cut up so that every second piece is one of the words. */
 export function around(text: string, words: string[], before = 40, length = 160): string[] {
   const flat = text.replace(/\s+/g, " ").trim();

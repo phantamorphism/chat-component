@@ -25,6 +25,8 @@ export { leashed };
 const MAX = { body: 40_000_000, runs: 6 };
 /** A program that says nothing for this long is stuck. */
 const SILENCE_MS = 15 * 60_000;
+/** One that has asked for something isn't stuck: it waits, such as for a person's answer. But not all day. */
+const WAIT_MS = 4 * 3600_000;
 const require = createRequire(import.meta.url);
 /** Where an adapter's own code is, when it's installed. See helper/package.json. */
 const adapter = (name) => { try { return join(dirname(require.resolve(`${name}/package.json`)), "dist/index.js"); } catch { return null; } };
@@ -87,6 +89,7 @@ export async function startHelper({ secret, port = 0, socket, agents = {}, home 
     if (at === "POST /say") {
       const { run, message } = await read(request), to = runs.get(run);
       if (!to || !message || typeof message !== "object") return say(response, 404, { text: "There is no such run." });
+      to.heard(message);
       to.stdin.write(`${JSON.stringify(message)}\n`);
       return say(response, 200, {});
     }
@@ -99,6 +102,8 @@ export async function startHelper({ secret, port = 0, socket, agents = {}, home 
     if (runs.size >= MAX.runs) return say(response, 429, { text: `${MAX.runs} answers are being worked on already. Try again when one is done.` });
     const id = randomUUID();
     let over = false, silence, errors = "";
+    /** What it has asked for and has no answer to yet. */
+    const asked = new Set();
     const child = leashed(how.command, how.args, { cwd: home, env: environment(how.env), stdio: "pipe", input: true });
     const write = (value) => { if (!over) response.write(`${JSON.stringify(value)}\n`); };
     /** Lets go of the leash, which ends the program and everything it started. */
@@ -110,16 +115,17 @@ export async function startHelper({ secret, port = 0, socket, agents = {}, home 
       response.end();
       child.stdin.end();
     };
-    const listen = () => { clearTimeout(silence); silence = setTimeout(() => finish(`${it.name} hasn't said anything for ${SILENCE_MS / 60_000} minutes, so it was stopped.`), SILENCE_MS); };
-    runs.set(id, { stdin: child.stdio[3], finish, ended: new Promise((resolve) => child.on("close", () => { runs.delete(id); resolve(); })) });
+    const listen = () => { clearTimeout(silence); silence = asked.size ? setTimeout(() => finish(`${it.name} waited ${WAIT_MS / 3600_000} hours for an answer, so it was stopped.`), WAIT_MS) : setTimeout(() => finish(`${it.name} hasn't said anything for ${SILENCE_MS / 60_000} minutes, so it was stopped.`), SILENCE_MS); };
+    runs.set(id, { stdin: child.stdio[3], finish, heard({ id, method }) { if (method === undefined && asked.delete(id)) listen(); }, ended: new Promise((resolve) => child.on("close", () => { runs.delete(id); resolve(); })) });
     response.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
     write({ run: id, cwd: home });
     response.on("close", () => finish());
     listen();
     createInterface({ input: child.stdout }).on("line", (line) => {
-      listen();
       let said;
-      try { said = JSON.parse(line); } catch { return; }
+      try { said = JSON.parse(line); } catch { return listen(); }
+      if (said?.method !== undefined && said.id !== undefined) asked.add(said.id);
+      listen();
       if (said && typeof said === "object") write({ said });
     });
     child.stderr.setEncoding("utf8").on("data", (text) => { errors = (errors + text).slice(-2000); });
