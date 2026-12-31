@@ -39,7 +39,7 @@
     "agents": "npm ci --prefix helper --omit=optional --no-audit --no-fund",
     "types": "wrangler types types/worker.gen.d.ts --include-env=false && tsc -p tsconfig.types.json && tsc -p tsconfig.ui.types.json",
     "typecheck": "node scripts/build.mjs && wrangler types types/worker.gen.d.ts --include-env=false && tsc -p . && tsc -p tsconfig.ui.json",
-    "test": "node scripts/build.mjs && node --test --test-force-exit --test-concurrency=2 \"test/*.test.mjs\""
+    "test": "node scripts/build.mjs && node --test --test-force-exit --test-concurrency=3 \"test/*.test.mjs\""
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

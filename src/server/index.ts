@@ -21,6 +21,12 @@ export interface ServeOptions<E = any> {
   tools?(person: Person, env: E): Tool[] | Promise<Tool[]>;
   /** What the model should know about the host. */
   instructions?: string | ((person: Person, env: E) => string);
+  /**
+   * Whether the main chat goes on by itself when another chat is done. People can switch it off for themselves. `false`:
+   * it never does, and there is no switch. Numbers say how far it goes until somebody writes in it again: how many
+   * answers, and how often it gives other chats something to do in them. 5 and 10 if left out.
+   */
+  acts?: boolean | { answers?: number; tasks?: number };
   /** Origins of other pages that may use it. Its own always may. */
   origins?: string[];
 }
@@ -35,7 +41,9 @@ const refuse = (status: number, text: string) => Response.json({ text }, { statu
 
 export function serveChat(options: ServeOptions): Served {
   const { path = "/chat", who, agents, origins = [] } = options;
+  const { answers = 5, tasks = 10 } = typeof options.acts === "object" ? options.acts : {};
   const setup: Setup = {
+    acts: options.acts === false || !(answers > 0) ? null : { answers, tasks },
     agents, tools: options.tools ?? (() => []),
     instructions: (person, env) => (typeof options.instructions === "function" ? options.instructions(person, env) : options.instructions ?? ""),
   };

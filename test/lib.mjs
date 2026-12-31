@@ -37,7 +37,7 @@ export async function model(answer) {
     event("content_block_start", { index: 0, content_block: block });
     for (const piece of said.tool ? [JSON.stringify(said.input)] : said.text.match(/\s*\S+/g) ?? [""]) { event("content_block_delta", { index: 0, delta: said.tool ? { type: "input_json_delta", partial_json: piece } : { type: "text_delta", text: piece } }); await sleep(said.slow ?? 0); }
     event("content_block_stop", { index: 0 });
-    event("message_delta", { delta: { stop_reason: said.tool ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } });
+    event("message_delta", { delta: { stop_reason: said.stop ?? (said.tool ? "tool_use" : "end_turn"), stop_sequence: null }, usage: { output_tokens: 5 } });
     event("message_stop", {});
     response.end();
   });
@@ -45,17 +45,18 @@ export async function model(answer) {
   return { address: `http://127.0.0.1:${server.address().port}`, asked, stop: () => { server.closeAllConnections(); server.close(); } };
 }
 
-export async function demo({ vars = {}, agents } = {}) {
-  const port = await freePort(), inspector = await freePort(), base = `http://localhost:${port}`, data = mkdtempSync(join(tmpdir(), "chat-test-")), secret = randomBytes(32).toString("hex");
+/** main: another host than the demo, in test/. data: a folder with chats that are there already. */
+export async function demo({ vars = {}, agents, main, data = mkdtempSync(join(tmpdir(), "chat-test-")) } = {}) {
+  const port = await freePort(), inspector = await freePort(), base = `http://localhost:${port}`, secret = randomBytes(32).toString("hex");
   const helper = await startHelper({ secret, agents, home: join(data, "home") });
   const all = { CHAT_HELPER: helper.address, CHAT_HELPER_SECRET: secret, ...vars };
   let server;
   const start = async () => {
-    server = leashed(process.execPath, [fileURLToPath(new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url)), "dev", "--show-interactive-dev-session=false", "--log-level", process.env.VERBOSE ? "log" : "none", "--port", String(port), "--inspector-port", String(inspector), "--persist-to", data, ...Object.entries(all).flatMap(([k, v]) => ["--var", `${k}:${v}`])],
+    server = leashed(process.execPath, [fileURLToPath(new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url)), "dev", ...(main ? [main] : []), "--show-interactive-dev-session=false", "--log-level", process.env.VERBOSE ? "log" : "none", "--port", String(port), "--inspector-port", String(inspector), "--persist-to", data, ...Object.entries(all).flatMap(([k, v]) => ["--var", `${k}:${v}`])],
       { env: { ...process.env, NO_PROXY: "127.0.0.1,localhost", CLOUDFLARE_CF_FETCH_ENABLED: "false", WRANGLER_SEND_METRICS: "false" }, cwd: fileURLToPath(new URL("..", import.meta.url)), stdio: process.env.VERBOSE ? "inherit" : "ignore" });
     await until("the demo runs", () => fetch(base).then((r) => r.ok, () => false), 60_000);
   };
-  const halt = async () => { const ended = new Promise((r) => server.on("exit", r)); server.stdin.end(); await ended; };
+  const halt = async () => { if (server.exitCode !== null || server.signalCode) return; const ended = new Promise((r) => server.on("exit", r)); server.stdin.end(); await ended; };
   await start();
   const sockets = [];
   /** A page's connection. frames has all it heard, and state what it would show. */
@@ -73,11 +74,25 @@ export async function demo({ vars = {}, agents } = {}) {
       if (m.t === "open") page.messages = m.messages;
       if (m.t === "message") { const at = page.messages.findIndex((x) => x.id === m.message.id); if (at < 0) page.messages.push(m.message); else page.messages[at] = m.message; }
       if (m.t === "add") { const part = page.messages.find((x) => x.id === m.id)?.parts[m.part]; if (part) part.text += m.text; }
+      if (m.t === "open" || m.t === "acts") page.acts = m.acts;
+      if (m.t === "gone") page.chats = page.chats.filter((c) => c.id !== m.id);
       if (m.t === "desk") page.chats = m.chats;
       if (m.t === "chat") { const at = page.chats.findIndex((c) => c.id === m.chat.id); if (at < 0) page.chats.push(m.chat); else page.chats[at] = m.chat; }
       if (page.frames.length === 1) resolve(page);
     };
+    socket.onclose = () => { page.closed = true; };
     socket.onerror = () => reject(new Error("refused"));
   });
-  return { base, helper, connect, start, halt, async stop() { for (const s of sockets) s.close(); await halt(); await helper.stop(); rmSync(data, { recursive: true, force: true }); } };
+  /** Makes a chat and says something in it. */
+  const chat = async (list, name, text) => {
+    const id = crypto.randomUUID();
+    list.say({ t: "new", id, name });
+    await until(`${name} is in the list`, () => list.chats.some((c) => c.id === id));
+    const page = Object.assign(await connect(`/${id}`), { id });
+    if (text) { page.send(text); await page.done(); }
+    return page;
+  };
+  /** What a search in the list finds. */
+  const find = async (list, text) => { const id = crypto.randomUUID(); list.say({ t: "find", id, text }); return until(`an answer to ${text}`, () => list.frames.find((f) => f.t === "found" && f.id === id)); };
+  return { base, data, helper, connect, chat, find, start, halt, async stop() { for (const s of sockets) s.close(); await halt(); await helper.stop(); rmSync(data, { recursive: true, force: true }); } };
 }

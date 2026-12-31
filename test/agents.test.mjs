@@ -1,5 +1,8 @@
 // The plugins, against a stand-in for the model. For Claude Code that is the real program, if it's installed here.
 import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { demo, model, until } from "./lib.mjs";
@@ -14,12 +17,14 @@ const writer = (m) => {
   return { text: `You said ${textOf(last(m).content).length} characters.`, slow: 5 };
 };
 let ai, it;
+const config = mkdtempSync(join(tmpdir(), "chat-claude-"));
 before(async () => {
   ai = await model(writer);
+  process.env.CLAUDE_CONFIG_DIR = config; // what it keeps, apart from what somebody has here
   process.env.ANTHROPIC_BASE_URL = ai.address; process.env.ANTHROPIC_API_KEY = "sk-ant-api03-test"; // for Claude Code, which the helper starts
   it = await demo({ vars: { ANTHROPIC_API_KEY: "sk-ant-api03-test", ANTHROPIC_BASE_URL: ai.address } });
 });
-after(async () => { await it.stop(); ai.stop(); });
+after(async () => { await it.stop(); ai.stop(); rmSync(config, { recursive: true, force: true }); });
 const note = () => fetch(`${it.base}/note`).then((r) => r.text());
 const chatWith = async (agent) => {
   const list = await it.connect(""), id = crypto.randomUUID();
@@ -71,6 +76,13 @@ test("Claude Code answers over ACP with the host's tools and none of its own, an
   const next = ai.asked.slice(count).find((m) => textOf(last(m).content).includes("What did I ask first?") && m.tools?.some((x) => x.name.startsWith("mcp__chat__")));
   assert.ok(next.messages.some((m) => m.role === "assistant"), `it still has what was said: ${JSON.stringify(ai.asked.slice(count).map((m) => [m.messages.length, m.tools?.length, textOf(last(m).content).slice(-200)]))}`);
   assert.ok(!JSON.stringify(next.messages).includes("What was said before in this chat"));
+
+  // When the chat is deleted, what Claude Code has written down of it goes too.
+  const kept = () => readdirSync(config, { recursive: true }).filter((f) => /projects.*\.jsonl$/.test(f));
+  assert.equal(kept().length, 1);
+  const list = await it.connect("");
+  list.say({ t: "delete", id: page.socket.url.split("/").at(-1) });
+  await until("it's gone", () => !kept().length, 20_000);
 });
 
 test("an agent of one's own over ACP: it may ask, Stop reaches it, and nothing stays behind", async () => {
