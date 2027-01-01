@@ -76,7 +76,7 @@ export function menuOn(button: HTMLButtonElement, items: () => Items, { long = (
   inside(menu);
   menu.addEventListener("ui-open", () => { again(); opened?.(); });
   // Palette puts the keyboard on a row when it opens, so this comes after that.
-  menu.addEventListener("toggle", () => requestAnimationFrame(() => { if (menu.open) menu.querySelector("input")?.focus(); }));
+  menu.addEventListener("toggle", () => setTimeout(() => { if (menu.open) menu.querySelector("input")?.focus(); }));
   menu.for = button.id ||= `button-${++buttons}`; // and not menu.button, which is lost when the chat moves to another place in the page
   return { menu, again };
 }
