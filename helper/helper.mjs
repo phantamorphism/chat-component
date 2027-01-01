@@ -42,15 +42,12 @@ export const AGENTS = {
   },
   codex: {
     command: "codex", name: "Codex",
-    start(program) {
-      const script = adapter("@agentclientprotocol/codex-acp");
-      return script && { command: process.execPath, args: [script], env: { CODEX_PATH: program, NO_BROWSER: "1" } };
-    },
+    start: (program) => ({ command: process.execPath, args: [fileURLToPath(new URL("codex.mjs", import.meta.url))], env: { CODEX_PATH: program } }),
   },
 };
 
-/** Where programs often are when whoever started this has a short PATH, such as an app on a Mac. */
-const PLACES = [join(homedir(), ".local/bin"), join(homedir(), ".claude/local"), "/opt/homebrew/bin", "/usr/local/bin"];
+/** Where programs often are when whoever started this has a short PATH, such as an app on a Mac. npm puts them beside Node. */
+const PLACES = [dirname(process.execPath), join(homedir(), ".local/bin"), join(homedir(), ".claude/local"), "/opt/homebrew/bin", "/usr/local/bin"];
 const path = () => [...new Set([...(process.env.PATH ?? "").split(delimiter), ...PLACES].filter(Boolean))];
 function programOf(command) {
   for (const file of command.includes("/") ? [command] : path().map((folder) => join(folder, command))) {
