@@ -66,11 +66,17 @@ mark { background: none; color: var(--ui-text); font-weight: var(--ui-weight-str
 .ui-message > header small { white-space: nowrap; } .ui-message > header > :is(ui-icon, svg) { width: 20px; color: var(--ui-mark); }
 .ui-message > footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-1); min-height: var(--ui-size-control); color: var(--ui-faint); font-size: var(--ui-size-small); } .person > footer { justify-content: flex-end; } .ui-message > footer .ui-button { --ui-size-icon: 14px; margin-inline-start: -9px; font-size: var(--ui-size-small); } .ui-message > footer > span + .ui-button { margin-inline-start: 0; }
 .agent.done:not(:last-of-type) > footer { opacity: 0; min-height: 0; height: 0; transition: opacity var(--ui-time); } .agent:hover > footer, .agent > footer:focus-within { opacity: 1 !important; }
+/* What one can do with one's own message shows when one is at it. A finger has no such moment, so there it's always there. */
+.ui-message > footer { position: relative; z-index: 1; } .agent.done:not(:hover, :focus-within) > footer { z-index: auto; } .person > footer .ui-button { margin-inline: 0 -9px; } .person > footer > span + .ui-button { margin-inline-start: var(--ui-space-1); }
+.person.quiet > footer { opacity: 0; min-height: 0; height: 0; pointer-events: none; transition: opacity var(--ui-time); } .person.quiet:hover > footer, .person.quiet > footer:focus-within { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .person.quiet > footer { opacity: 1; height: auto; pointer-events: auto; } }
+.versions { display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; } .versions > span { white-space: nowrap; } .person > footer .versions .ui-button { --ui-size-icon: 12px; margin-inline: 0; }
+.person.editing .words { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
 .found { animation: found 2.4s ease-out; border-radius: var(--ui-round-small); }
 @keyframes found { 0%, 45% { background: var(--ui-picked); box-shadow: 0 0 0 8px var(--ui-picked); } }
 .empty.ui-empty { margin-block: auto; } .empty .ui-row { justify-content: center; }
 
-.about { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--ui-faint); font-size: var(--ui-size-small); --ui-size-icon: 14px; } .about span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--ui-faint); font-size: var(--ui-size-small); --ui-size-icon: 14px; } .about span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .about.stands { align-items: flex-start; } .stands > :first-child { margin-block-start: 2px; } .stands span { white-space: normal; overflow-wrap: anywhere; }
 .file.ui-card { display: flex; align-items: center; gap: var(--ui-space-2); padding: 8px 12px; border: 0; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; } .file:hover { background: linear-gradient(var(--ui-hover) 0 0) var(--ui-page); } .file small { display: block; color: var(--ui-faint); font-size: var(--ui-size-small); }
 .file.picture { padding: 0; overflow: hidden; } .file img { display: block; max-width: 100%; max-height: 260px; }
 .to-chat { max-width: 100%; } .to-chat :is(ui-icon, small) { color: var(--ui-mark); font-weight: 400; } .to-chat > ui-icon:last-child { --ui-size-icon: 12px; }
@@ -89,6 +95,7 @@ mark { background: none; color: var(--ui-text); font-weight: var(--ui-weight-str
 /* ---- Writing. Palette's composer sends nothing while an answer comes, nor a file without words, so this is a form that looks like it. ---- */
 .write { flex: none; width: calc(100% - 24px); max-width: 744px; margin: var(--ui-space-1) auto max(12px, env(safe-area-inset-bottom)); border: 1px solid var(--ui-edge); border-radius: var(--ui-round-card); background: var(--ui-field); } .write:has(textarea:focus), .panel.drop .write { outline: 2px solid var(--ui-focus); outline-offset: -1px; }
 .write textarea { display: block; width: 100%; margin: 0; padding: 10px 12px 4px; border: 0; outline: 0; background: none; color: inherit; font: var(--ui-size-read)/1.5 var(--ui-font); resize: none; } .write textarea::placeholder { color: var(--ui-faint); opacity: 1; }
+.editbar { padding: 8px 8px 0 12px; color: var(--ui-soft); font-size: var(--ui-size-small); --ui-size-icon: 14px; } .editbar p { margin: 0; } .editbar p:first-child { display: flex; align-items: center; gap: 6px; } .editbar strong { color: var(--ui-text); font-weight: var(--ui-weight-strong); } .editbar .ui-button { --ui-size-control: 24px; } .editbar p + p { padding-inline-end: var(--ui-space-2); }
 .write.over { background: none; } .write.over :is(.tools, .chips) { display: none; }
 .tools { display: flex; align-items: center; gap: var(--ui-space-1); padding: 5px; } .tools .picker { flex: 0 1 auto; } .tools .ui-main { --ui-size-icon: 14px; } .tools .ui-main:disabled { opacity: 1; background: var(--ui-picked); border-color: transparent; color: var(--ui-soft); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--ui-space-1); margin: 8px 8px 0; } .chip { padding-inline-end: 2px; background: var(--ui-hover); } .chip > span { overflow: hidden; text-overflow: ellipsis; } .chip.wrong small { color: var(--ui-bad); } .chip .ui-button { --ui-size-control: 20px; --ui-size-icon: 12px; }

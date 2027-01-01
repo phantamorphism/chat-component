@@ -16,7 +16,31 @@ export interface AcpOptions {
   mode?: string;
 }
 type Json = Record<string, any>;
-interface Remembered { session: string; cwd: string; model?: string | null; /** Sessions of this chat that it could not go on with. */ past?: string[] }
+interface Remembered { session: string; cwd: string; model?: string | null; /** Other sessions of this chat: those it could not go on with, and those of other versions. */ past?: string[];
+  /** The last answer in the session, and the message it was to. Not there in what was kept before messages could be edited. */
+  at?: string; to?: string;
+  /** For each answer where it ended: in which session, and the cursor there, if the agent gives any. */
+  ends?: Record<string, [session: string, cursor: string]>;
+}
+/** Where to go on: the session, a cursor if only what is before it still counts, and how many of the messages it knows. */
+interface Place { session: string; cursor?: string; knows: number }
+/**
+ * An agent like this keeps the conversation by itself, and can't take anything back. So when a message was edited, or an
+ * earlier version is on show again, it goes on from a copy of its session that ends where the two part. null: there is no
+ * such place, and a new session is told what was said.
+ */
+export function placeOf(before: Remembered | undefined, messages: Message[]): Place | null {
+  const said = messages.length - fresh(messages).length;
+  if (!before) return null;
+  if (!before.at) return messages.some((m) => m.versions) ? null : { session: before.session, knows: said };
+  for (let i = said - 1; i >= 0; i--) {
+    const { id } = messages[i]!, end = before.ends?.[id];
+    if (id === before.at) return { session: before.session, knows: i + 1 };
+    if (end) return { session: end[0], cursor: end[1], knows: i + 1 };
+  }
+  // The same question again, after an answer that failed. It has heard it once already, which does no harm.
+  return before.to === messages.at(-1)?.id ? { session: before.session, knows: said } : null;
+}
 
 /** Reaches the helper: at an address with a secret, or over a binding to it. */
 function helperOf(env: Env) {
@@ -66,16 +90,20 @@ async function* respond(helper: Helper, options: AcpOptions, turn: Turn): AsyncG
   try {
     line.turn = turn;
     line.hear = (event) => events.put(event);
-    const before = turn.memory.get<Remembered>();
-    const { session, resumed, configOptions } = await line.start(turn.tools, turn.instructions, before);
+    const before = turn.memory.get<Remembered>(), place = before?.cwd === line.cwd ? placeOf(before, turn.messages) : null;
+    const { session, resumed, configOptions } = await line.start(turn.tools, turn.instructions, place);
     if (turn.model) {
       const picker = configOptions?.find((o: Json) => o.category === "model");
       if (picker && picker.currentValue !== turn.model) await line.ask("session/set_config_option", { sessionId: session, configId: picker.id, value: turn.model });
     }
-    // A session that goes on knows what was said. A new one hears it once, as text.
-    const news = fresh(turn.messages), earlier = resumed ? [] : turn.messages.slice(0, turn.messages.length - news.length);
-    const past = [...before?.past ?? [], ...(before && before.session !== session ? [before.session] : [])];
-    if (line.keeps) turn.memory.set({ session, cwd: line.cwd, model: turn.model, ...(past.length && { past }) } satisfies Remembered);
+    // A session that goes on knows what was said, except for what another agent has answered in between. A new one hears all of it once, as text.
+    const news = fresh(turn.messages), earlier = turn.messages.slice(resumed && place ? place.knows : 0, turn.messages.length - news.length);
+    const past = [...new Set([...before?.past ?? [], ...(before ? [before.session] : [])])].filter((s) => s !== session);
+    const now: Remembered = { session, cwd: line.cwd, model: turn.model, ...(past.length && { past }), at: turn.id, to: news.at(-1)?.id, ends: before?.ends };
+    if (line.keeps) {
+      turn.memory.set(now);
+      line.ended = (cursor) => turn.memory.set({ ...now, ends: { ...now.ends, [turn.id]: [session, cursor] } } satisfies Remembered);
+    }
     // helper/codex.mjs takes what was said before as the turns that it was.
     const apart = line.takes._meta?.earlier === true && earlier.length > 0;
     const done = line.ask("session/prompt", { sessionId: session, prompt: await prompt(turn, apart ? [] : earlier, news, line.takes), ...(apart && { _meta: { earlier: turns(earlier, 100_000).map(({ role, content }) => ({ role, content })) } }) });
@@ -111,6 +139,8 @@ const signedOut = (label: string, e: unknown): Error => (/authentication require
 class Line {
   turn: Turn | null = null;
   hear: (event: AgentEvent) => void = () => {};
+  /** Hears where in the session an answer has ended. */
+  ended: (cursor: string) => void = () => {};
   cwd = "";
   /** What a prompt may hold besides text. */
   takes: Json = {};
@@ -136,21 +166,22 @@ class Line {
     const lines = linesOf(response.body), { value } = await lines.next(), { run, cwd } = JSON.parse(value ?? "{}") as { run: string; cwd: string };
     const line = new Line(helper, options, run, lines);
     line.stop = stop; line.cwd = cwd;
-    const { agentCapabilities: able = {} } = await line.ask("initialize", { protocolVersion: 1, clientInfo: { name: "chat-component", version: "0.1.0" }, clientCapabilities: {} });
+    const { agentCapabilities: able = {} } = await line.ask("initialize", { protocolVersion: 1, clientInfo: { name: "chat-component", version: "0.1.0" }, clientCapabilities: { session: { cursors: {} } } });
     line.able = able; line.takes = able.promptCapabilities ?? {};
     return line;
   }
   close(): void { this.stop.abort(); }
 
-  /** Goes on with the session it had, or starts one. */
-  async start(tools: Turn["tools"], instructions: string, before?: Remembered): Promise<{ session: string; resumed: boolean; configOptions?: Json[] }> {
+  /** Goes on with a session it had, or with a copy of it up to a cursor, or starts one. */
+  async start(tools: Turn["tools"], instructions: string, place: Place | null = null): Promise<{ session: string; resumed: boolean; configOptions?: Json[] }> {
     const { options, able } = this;
     if (tools.length && !able.mcpCapabilities?.acp) throw new Error(`This version of ${options.label} can't take tools from the chat. Update it.`);
     const system = able.sessionCapabilities?.systemPrompt;
     const ask = { cwd: this.cwd, mcpServers: tools.length ? [{ type: "acp", name: "chat", serverId: "chat" }] : [], _meta: options.meta,
       ...(system && { systemPrompt: { mode: system.mode?.override ? "override" : "append", content: [{ type: "text", text: instructions }] } }) };
     let made: Json | null = null;
-    if (before?.cwd === this.cwd && able.sessionCapabilities?.resume) made = await this.ask("session/resume", { ...ask, sessionId: before.session }).then((r) => ({ ...r, sessionId: before.session, resumed: true }), () => null);
+    if (place?.cursor && able.sessionCapabilities?.fork) made = await this.ask("session/fork", { ...ask, sessionId: place.session, cursorId: place.cursor }).then((r) => ({ ...r, resumed: true }), () => null);
+    else if (place && !place.cursor && able.sessionCapabilities?.resume) made = await this.ask("session/resume", { ...ask, sessionId: place.session }).then((r) => ({ ...r, sessionId: place.session, resumed: true }), () => null);
     made ??= await this.ask("session/new", ask);
     const mode = made!.configOptions?.find((o: Json) => o.category === "mode");
     if (options.mode && mode && mode.currentValue !== options.mode && mode.options?.some((o: Json) => o.value === options.mode)) await this.ask("session/set_config_option", { sessionId: made!.sessionId, configId: mode.id, value: options.mode });
@@ -189,7 +220,15 @@ class Line {
 
   private spoken: string | null = null;
   private steps = new Map<string, { title: string; ours: boolean }>();
+  /** What it has said and done in this answer, by id. */
+  private own = new Set<string>();
   private update(u: Json): void {
+    if (u.sessionUpdate === "cursor_update") {
+      // One after something of this answer is where it ends so far. Others are about what was there before.
+      if (u.capabilities?.fork && u.anchor?.position === "after" && this.own.has(u.anchor.messageId ?? u.anchor.toolCallId)) this.ended(String(u.cursorId));
+      return;
+    }
+    for (const id of [u.messageId, u.toolCallId]) if (id) this.own.add(id);
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") {
       // Another message is another paragraph.
       if (this.spoken !== null && u.messageId && u.messageId !== this.spoken) this.hear({ type: "text", text: "\n\n" });

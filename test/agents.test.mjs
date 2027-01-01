@@ -95,6 +95,39 @@ test("Claude Code answers over ACP with the host's tools and none of its own, an
   await until("it's gone", () => !kept().length, 20_000);
 });
 
+test("Claude Code forgets what was edited away, and knows it again in the version before, with what it did in both", async (t) => {
+  if (!it.helper.found.includes("claude-code")) return t.skip("Claude Code isn't installed here, or npm run agents hasn't run");
+  const page = await chatWith("claude-code"), kept = () => readdirSync(config, { recursive: true }).filter((f) => /projects.*\.jsonl$/.test(f)).length, before = kept();
+  const say = async (send) => { send(); await page.done("done", 40_000); return JSON.stringify(ai.asked.filter((m) => m.tools?.some((x) => x.name.startsWith("mcp__chat__"))).at(-1).messages); };
+  await say(() => page.send("The code is heron")); await say(() => page.send("Write hello into the note, and the word is magpie"));
+  const second = page.messages[2];
+  const edited = await say(() => page.edit(second, "The word is plover"));
+  assert.match(edited, /heron/); assert.match(edited, /plover/);
+  assert.doesNotMatch(edited, /magpie|What was said before/); // it goes on from a copy of its session, and isn't told all of it again
+  assert.match(edited, /nobody has undone it: \\"Writing the note\\"/);
+  await page.turn(second.id);
+  const back = await say(() => page.send("Go on"));
+  assert.match(back, /magpie/); assert.match(back, /tool_result/); assert.doesNotMatch(back, /plover|What was said before/);
+  const first = await say(() => page.edit(page.messages[0], "The code is ibis"));
+  assert.doesNotMatch(first, /heron|magpie|plover/);
+  // Each version has a session, and all of them go with the chat.
+  assert.equal(kept(), before + 4);
+  const list = await it.connect("");
+  list.say({ t: "delete", id: page.socket.url.split("/").at(-1) });
+  await until("they are gone", () => kept() === before, 30_000);
+});
+
+test("an agent that can't go back in its session starts a new one, and is told what still counts", async () => {
+  const own = await demo({ agents: { "claude-code": { command: process.execPath, name: "Own", args: [fileURLToPath(new URL("agent.mjs", import.meta.url))] } } });
+  try {
+    const page = await own.connect("/main");
+    page.say({ t: "pick", pick: { agent: "claude-code", model: null } });
+    for (const text of ["echo one", "echo two"]) { page.send(text); await page.done(); }
+    page.edit(page.messages[2], "echo three"); await page.done();
+    assert.match(page.text(), /"content":"echo one"/); assert.match(page.text(), /echo three$/); assert.doesNotMatch(page.text(), /echo two/);
+  } finally { await own.stop(); }
+});
+
 test("an agent of one's own over ACP: it may ask, Stop reaches it, and nothing stays behind", async () => {
   // Any program that speaks ACP can be added to the helper. This one is in test/agent.mjs.
   const own = await demo({ agents: { "claude-code": { command: process.execPath, name: "Own", args: [fileURLToPath(new URL("agent.mjs", import.meta.url))] } } });

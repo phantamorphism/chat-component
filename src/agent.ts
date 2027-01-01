@@ -29,13 +29,18 @@ export type AgentEvent =
   /** What it is doing at the moment, in a few words. The next one takes its place. */
   | { type: "activity"; text: string }
   /** Something it does with a tool of its own. The same id again changes it. Calls through turn.call show up by themselves. */
-  | { type: "step"; id: string; title: string; state: "running" | "done" | "failed"; detail?: string };
+  | { type: "step"; id: string; title: string; state: "running" | "done" | "failed"; detail?: string; /** It changes nothing. */ reads?: boolean };
 
 export interface Turn {
+  /** The id that this answer has in `messages` from the next turn on. */
+  id: string;
   chat: { id: string; name: string; main: boolean };
   /** What the model is told about where it is, from the host and from here. */
   instructions: string;
-  /** Everything said so far, oldest first. The last ones are what to answer. */
+  /**
+   * Everything said so far, oldest first. The last ones are what to answer. People can edit a message, and go back to an
+   * earlier version: then what came after it isn't here. An agent that remembers a conversation by itself has to compare.
+   */
   messages: Message[];
   /** The host's tools, and in the main chat those for the other chats. */
   tools: ToolSpec[];
@@ -55,6 +60,8 @@ export interface ToolSpec { name: string; description: string; /** JSON Schema. 
 export interface Tool extends ToolSpec {
   /** What people see while it runs, such as "Changing the note". */
   title?: string | ((input: any) => string);
+  /** It only looks, and changes nothing. When a message is edited, people and agents are told what was done and stays, and this isn't worth a word then. */
+  reads?: boolean;
   run(input: any, about: { chat: string; signal: AbortSignal }): Promise<string | ToolResult> | string | ToolResult;
 }
 export interface ToolResult {

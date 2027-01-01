@@ -55,7 +55,7 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 - **`who` is the only access control there is,** so it has no default. It gets the address and the headers. Everything a person has is under their `id`, or under `desk` if several people share one set of chats.
 - **A pass that runs out:** give `until` along with the person, in milliseconds. The connection ends then, and the page makes a new one with a new pass. `with` can hold what you need to know again in `tools`, such as the pass's limits.
 - **`tools`** also gets `{ chat, agent, over }`: for which chat, who answers there, and a signal that aborts when that answer is over.
-- **A tool** has a `name`, a `description`, its `input` as JSON Schema, and `run(input)`. It returns text, or `{ text, failed, event }`. The event goes to the page, such as "show this document". Check the input in `run`: it comes from a model.
+- **A tool** has a `name`, a `description`, its `input` as JSON Schema, and `run(input)`. Give it `reads: true` if it changes nothing. It returns text, or `{ text, failed, event }`. The event goes to the page, such as "show this document". Check the input in `run`: it comes from a model.
 - **`acts: false`** keeps the main chat from going on by itself, see [below](#when-another-chat-is-done). `acts: { answers, tasks }` changes how far it goes.
 - **Other pages** can't use the chat unless their origin is in `origins`.
 
@@ -125,7 +125,7 @@ Codex can start in a way that leaves out all it has of its own, `isolatedDynamic
 
 `helper/codex.mjs` does this. It speaks Codex's app server on one side and ACP on the other, and lets nothing else of that server through.
 
-**A plugin of your own** is a name, a `find` that says whether it can answer here, and a `respond` that yields what it says. If it keeps something of a chat elsewhere, `forget` deletes that when the chat is deleted. `src/agent.ts` is the whole contract, and `demo/scripted.ts` is an example.
+**A plugin of your own** is a name, a `find` that says whether it can answer here, and a `respond` that yields what it says. If it keeps something of a chat elsewhere, `forget` deletes that when the chat is deleted. If it remembers what was said by itself, it has to compare that with `turn.messages`, because messages can be edited. `src/agent.ts` is the whole contract, and `demo/scripted.ts` is an example.
 
 **Every agent can ask.** It has a tool `ask_person`, which shows a question with answers to press, and waits.
 
@@ -146,9 +146,24 @@ The main chat then goes on by itself: it says what came of it, and does the next
 
 Everybody can switch it off for their chats, in the menu under the main chat's name. A host can do that for everybody, with `acts: false`.
 
+## Editing a message
+
+**Edit** is below each message that one has sent oneself, or press the up arrow in an empty field for the last one. It comes back into the field with its files and what the page had open. Escape leaves it as it was.
+
+- **Nothing is replaced.** The new version gets an answer of its own, and the old one is kept with everything that came after it. `2 / 2` and two arrows at the message go between them, and the chat goes on from whichever is on show. Everybody who has the chat open sees the same one.
+- **What an agent did isn't undone,** such as a changed document or a chat that Main started. That is said before the edit is sent, and then at the message, and the agent is told too. A tool with `reads: true` only looks at something, so it isn't mentioned.
+- **While an answer is going on,** an edit of what it is to stops it. What still waits for an answer goes along with the new one. A message that waits itself is only changed, because nobody has read it yet. The arrows wait until the answer is done.
+- **What was written right after it,** and got the same answer, comes along into the new version.
+- **The agent forgets the old version.** A model over an API only hears what is on show. Claude Code goes on from a copy of its session that ends before the edited message. An agent over ACP that can't make one, such as Codex, starts a new session, and is told what was said before.
+- **What the page has open** goes along as it is now, if it's still the same thing. Otherwise it's what was sent the first time.
+
+**Between chats:** when something is edited in a chat that Main has heard from, Main keeps what it was told, and says that the chat no longer says this. If the new answer is also one to something that Main has asked for, Main hears it. What other chats have told Main comes along when something is edited there, unless the edited message had asked for it.
+
+An edit is no way to take something back: the old version can be read until the chat is deleted.
+
 ## Search
 
-The field above the list looks through the names and messages of all chats, archived ones too. Every word has to be in the same message, and capitals and accents don't count. Pressing what was found opens the chat at that message. What tools returned and what is inside files isn't looked through.
+The field above the list looks through the names and messages of all chats, archived ones too. Every word has to be in the same message, and capitals and accents don't count. Pressing what was found opens the chat at that message, and puts its version on show if it's in another one. What tools returned and what is inside files isn't looked through.
 
 There is no index: each chat looks through its own messages when somebody asks. It stops at 50 messages, 5 for each chat, and says when there is more.
 
@@ -172,7 +187,9 @@ There is no index: each chat looks through its own messages when somebody asks. 
 
 - What is read is kept for a desk, not for each person who shares it.
 - Nothing limits how much somebody uses, apart from what the main chat does by itself.
-- No voice, no editing of a message that was sent.
+- No voice.
+- A single version can't be deleted, only the whole chat.
+- Claude Code in the main chat keeps what another chat has told it, also when that was edited since. It only hears of it when it reads that chat.
 
 ## In this repo
 
@@ -180,6 +197,7 @@ There is no index: each chat looks through its own messages when somebody asks. 
 |---|---|
 | `src/ui/` | The page's side. `client.ts` draws nothing, `kit.ts` is the only file that knows Palette, `chat.css` has what Palette doesn't, `element.ts` the chat |
 | `scripts/palette.mjs` | Brings Palette's tokens into the chat's shadow root. `package.json` says which version of Palette, and nothing else does |
+| `src/versions.ts` | Which messages are on show when some were edited, and what stays done |
 | `src/words.ts` | How words are found in a text, for both sides |
 | `src/server/` | `chat.ts` is one chat, `desk.ts` the list, `control.ts` the main chat's tools |
 | `src/agents/`, `src/agent.ts` | The plugins, and the contract they are made with |

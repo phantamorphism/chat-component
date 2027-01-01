@@ -144,6 +144,8 @@ export class DeskObject extends DurableObject<ChatEnv> {
   async heard(answer: string, id: string, name: string, text: string, ok: boolean, wakes: boolean): Promise<void> {
     if (this.rows("id = ?", id).length) await this.chat(MAIN).hear(answer, id, name, text, ok, wakes);
   }
+  /** Something was edited in a chat, so answers that the main chat knows are no longer there, or are again. */
+  async turned(gone: string[], back: string[]): Promise<void> { await this.chat(MAIN).mark(gone, back); }
 
   // ---- Pages ----
 

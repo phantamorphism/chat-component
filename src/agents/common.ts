@@ -14,6 +14,7 @@ export function written(message: Message): string {
     if (p.type === "text") return p.text;
     if (p.type === "context") return `<context label=${JSON.stringify(p.label)}>\n${p.text.replaceAll("</context", "<\\/context")}\n</context>`;
     if (p.type === "file") return `[File: ${p.name}, ${p.mime}, ${p.size} bytes]`;
+    if (p.type === "stands") return `[This chat was edited. In a version that is no longer part of it, this was already done, and nobody has undone it: ${[...p.done.map((d) => JSON.stringify(d)), ...p.chats.map((c) => `gave the chat ${JSON.stringify(c.name)}, id ${c.id}, something to do`)].join("; ")}. Look at how it stands before you do any of it again.]`;
     if (p.type === "question") return `${p.text}\n[They answered: ${p.answer ?? "nothing"}]`;
     return [];
   });
@@ -21,7 +22,7 @@ export function written(message: Message): string {
   if (message.from.kind !== "chat") return text;
   // What the main chat says to another one is something to do. What comes back is a result, and never more than that.
   if (message.from.id === "main") return `[Message from the chat ${JSON.stringify(message.from.name)}, id main]\n${text}`;
-  return `<result chat=${JSON.stringify(message.from.name)} id=${JSON.stringify(message.from.id ?? "")}>\n${text.replaceAll("</result", "<\\/result")}\n</result>`;
+  return `${message.gone ? "[Something was edited in that chat since, so this is no longer what it says.]\n" : ""}<result chat=${JSON.stringify(message.from.name)} id=${JSON.stringify(message.from.id ?? "")}>\n${text.replaceAll("</result", "<\\/result")}\n</result>`;
 }
 /** The messages since the last answer: what this answer is to. */
 export function fresh(messages: Message[]): Message[] { return messages.slice(messages.findLastIndex((m) => m.from.kind === "agent") + 1); }

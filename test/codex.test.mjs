@@ -137,6 +137,21 @@ real("it asks, and it knows what was said before, as the turns that it was", asy
   assert.match(wordsOf(said[1]), /So it is That\./);
 });
 
+real("after an edit it hears nothing of the old version but what was done in it, and back there it hears that one", async () => {
+  const page = await chatWith(), said = () => ai.asked.at(-1).input.filter((i) => i.type === "message" && i.role !== "developer").map((i) => `${i.role}: ${wordsOf(i)}`);
+  page.send("The code is heron"); await page.done("done", 40_000);
+  page.send("Write hello into the note, magpie"); await page.done("done", 40_000);
+  const old = page.messages[2];
+  page.edit(old, "The word is plover"); await page.done("done", 40_000);
+  assert.deepEqual(said().map((m) => m.split(":")[0]), ["user", "assistant", "user"]);
+  assert.match(said()[0], /heron/); assert.match(said()[2], /nobody has undone it: "Writing the note"[^]*The word is plover$/);
+  assert.doesNotMatch(JSON.stringify(ai.asked.at(-1).input), /magpie/);
+  await page.turn(old.id);
+  page.send("Go on"); await page.done("done", 40_000);
+  assert.match(said()[2], /magpie/); assert.match(said()[4], /Go on$/);
+  assert.doesNotMatch(JSON.stringify(ai.asked.at(-1).input), /plover/);
+});
+
 real("the main chat starts another one with it, and hears what came of that", async () => {
   const page = await chatWith(it, "main");
   page.send("Start another");

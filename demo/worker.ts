@@ -22,7 +22,7 @@ const chat = serveChat({
   agents: [...builtInAgents, scripted],
   instructions: "The page around this chat shows one note, which the person writes in too. Its text comes along as context. note_write changes it, and they see that at once.",
   tools: (_person, env: Env): Tool[] => [
-    { name: "note_read", description: "The note's text as it is now.", input: { type: "object", properties: {} }, title: "Reading the note", run: () => env.NOTES.getByName("note").text() },
+    { name: "note_read", description: "The note's text as it is now.", input: { type: "object", properties: {} }, title: "Reading the note", reads: true, run: () => env.NOTES.getByName("note").text() },
     { name: "note_write", description: "Puts a new text in the place of the whole note. Read it first if it may have changed.", input: { type: "object", required: ["text"], properties: { text: { type: "string" } } }, title: "Writing the note",
       run: async ({ text }) => { if (typeof text !== "string") throw new Error("text: this has to be a text"); await env.NOTES.getByName("note").write(text); return { text: "Written.", event: { name: "note-changed" } }; } },
   ],
