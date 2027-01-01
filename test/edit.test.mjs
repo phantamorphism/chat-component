@@ -268,6 +268,6 @@ test("a chat from before this opens as it was, and its messages can be edited", 
 /** versions.ts as it is, for what can't be made to happen from outside. */
 async function versions() {
   const { build } = await import("esbuild");
-  const { outputFiles: [{ text }] } = await build({ entryPoints: [fileURLToPath(new URL("../src/server/versions.ts", import.meta.url))], bundle: true, format: "esm", write: false });
+  const { outputFiles: [{ text }] } = await build({ entryPoints: [fileURLToPath(new URL("../src/versions.ts", import.meta.url))], bundle: true, format: "esm", write: false });
   return import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`);
 }

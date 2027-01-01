@@ -2,6 +2,7 @@
 // place it is in. It draws into a shadow of its own, so the page's styles and its styles don't reach each other.
 import type { ChatInfo, FileInfo, Hit, Message, Part } from "../protocol";
 import { LIMITS } from "../protocol";
+import { standsOf } from "../versions";
 import { has, wordsOf } from "../words";
 import css from "./chat.css";
 import { ChatClient } from "./client";
@@ -16,6 +17,8 @@ export interface Suggestion { label: string; text?: string }
 export interface HostEvent { chat: string; name: string; detail: unknown }
 
 interface Attachment { key: string; name: string; size: number; info?: FileInfo; error?: string }
+/** A message that somebody is changing, with what goes along with it. */
+interface Editing { id: string; seq: number; text: string; files: Attachment[]; context: Context | null }
 const FORMS: Form[] = ["floating", "sidebar", "page"];
 const WIDTH = { min: 320, first: 640 };
 
@@ -36,6 +39,8 @@ export class ChatBox extends HTMLElement {
   private listing = false;
   private left: string | null = null;
   private files = new Map<string, Attachment[]>();
+  /** For each chat the message in it that is being changed. What was being written before waits until that's done. */
+  private edits = new Map<string, Editing>();
   private shown = new Map<string, { el: HTMLElement; blocks: HTMLElement[]; keys: string[]; state: string }>();
   private stuck = true;
   /** Opened just now, so the next drawing puts the cursor where one writes. */
@@ -58,15 +63,18 @@ export class ChatBox extends HTMLElement {
   private log = h("div", { class: "log", role: "log", tabindex: 0, "aria-label": "Messages" });
   private doing = h("p", { class: "ui-working", hidden: true });
   private resting = h("p", { class: "ui-soft", hidden: true }, "Something has come in. This chat goes on with it when you write.");
+  private aside = h("p", { class: "ui-soft", role: "status", hidden: true }, "What was found is in another version of this chat. It can be shown when the answer is done.");
   private latest = iconButton("end", "To the newest message", () => { this.stuck = true; this.log.scrollTo({ top: this.log.scrollHeight, behavior: "smooth" }); }, "latest");
   private chips = h("div", { class: "chips", hidden: true });
+  private editNote = h("p", {});
+  private editBar = h("div", { class: "editbar", id: "editing", hidden: true }, h("p", {}, icon("edit"), h("strong", { class: "ui-grow" }, "Editing your message"), iconButton("close", "Don't edit it", () => this.unedit())), this.editNote);
   private words = h("textarea", { rows: 1, "aria-label": "Message", maxlength: LIMITS.text });
   private picker = h("button", { type: "button", class: "picker ui-button ui-plain" });
   private choices = menuOn(this.picker, () => this.pickable(), { long: () => this.models().length > 12, opened: () => this.learn() });
   private go = h("button", { type: "button", class: "ui-button ui-main ui-only", title: "Send", "aria-label": "Send", onclick: () => this.send() }, icon("send"));
   private halt = h("button", { type: "button", class: "ui-button ui-main ui-only", title: "Stop", "aria-label": "Stop", onclick: () => this.at?.stop() }, icon("stop"));
   private input = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.attach([...this.input.files ?? []]); this.input.value = ""; } });
-  private form_ = h("form", { class: "write", onsubmit: (e: Event) => { e.preventDefault(); this.send(); } }, this.chips, this.words,
+  private form_ = h("form", { class: "write", onsubmit: (e: Event) => { e.preventDefault(); this.send(); } }, this.editBar, this.chips, this.words,
     h("div", { class: "tools" }, iconButton("attach", "Add files", () => this.input.click()), this.picker, this.choices.menu, h("span", { class: "ui-grow" }), this.halt, this.go), this.input);
   private offline = h("p", { class: "offline ui-notice ui-is-wait", role: "status", hidden: true }, "No connection. What you write is sent when it's back.");
   private talk = h("div", { class: "talk" }, this.head, this.settings.menu, h("div", { class: "scroll" }, this.log, this.latest), this.offline, this.form_);
@@ -81,15 +89,18 @@ export class ChatBox extends HTMLElement {
     dress(root, css);
     root.append(this.whole);
     this.log.addEventListener("scroll", () => {
-      this.stuck = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 60;
-      this.latest.classList.toggle("on", !this.stuck);
-      this.talk.classList.toggle("moved", this.log.scrollTop > 2);
-      if (this.stuck) this.seen();
+      this.scrolled();
       if (this.log.scrollTop < 200) this.at?.older();
     }, { passive: true });
     this.words.addEventListener("input", () => { this.keepDraft(); this.drawWrite(); });
     this.words.addEventListener("focus", () => this.drawChips());
-    this.words.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); } });
+    this.words.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
+      // Up in an empty field takes what one has said last, as in other chats.
+      if (e.key === "ArrowUp" && !this.words.value && !this.editing && !this.attached.length && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) { const last = this.at?.messages.findLast((m) => this.mine(m)); if (last) { e.preventDefault(); this.edit(last); } }
+    });
+    // Escape ends the editing, and only the next one closes the chat.
+    this.form_.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.editing && !e.isComposing) { e.preventDefault(); e.stopPropagation(); this.unedit(); } });
     this.words.addEventListener("paste", (e) => { const files = [...e.clipboardData?.files ?? []]; if (files.length) { e.preventDefault(); this.attach(files); } });
     this.seek.addEventListener("input", () => this.look());
     this.seek.addEventListener("keydown", (e) => {
@@ -133,7 +144,7 @@ export class ChatBox extends HTMLElement {
     this.classList.toggle("beside", !!parent && /flex|grid/.test(parent)); // otherwise the sidebar lies over the page
     this.client = new ChatClient({ url: src, pass: this.pass });
     this.client.onhost = (detail) => this.dispatchEvent(new CustomEvent<HostEvent>("chat-host", { detail, bubbles: true, composed: true }));
-    this.client.ongone = (id) => { this.remember(`draft:${id}`, undefined); this.files.delete(id); this.hits = this.hits?.filter((hit) => hit.chat !== id) ?? null; };
+    this.client.ongone = (id) => { this.remember(`draft:${id}`, undefined); this.files.delete(id); this.edits.delete(id); this.hits = this.hits?.filter((hit) => hit.chat !== id) ?? null; };
     this.ends = [() => clearTimeout(this.typing), this.client.watch(() => this.draw()), listen(document, "visibilitychange", () => this.seen()), () => { this.waiting?.(); this.waiting = null; }];
     const wide = new ResizeObserver(() => { const is = this.panel.clientWidth >= 600; if (is !== this.panel.classList.contains("wide")) { this.panel.classList.toggle("wide", is); this.draw(); } if (this.stuck) this.log.scrollTop = this.log.scrollHeight; });
     wide.observe(this.panel);
@@ -167,9 +178,9 @@ export class ChatBox extends HTMLElement {
     this.now = id; this.at = this.client!.chat(id);
     if (before) this.client!.leave(before);
     this.unwatch = this.at.watch(() => this.draw());
-    this.listing = false; this.stuck = true; this.left = null; this.target = null;
+    this.listing = false; this.stuck = true; this.left = null; this.target = null; this.place = null; this.aside.hidden = true;
     this.shown.clear(); this.log.replaceChildren();
-    this.words.value = this.recall<string>(`draft:${id}`) ?? "";
+    this.words.value = this.edits.get(id)?.text ?? this.recall<string>(`draft:${id}`) ?? "";
     this.remember("place", { ...this.recall<object>("place"), chat: id });
     if (this.open && this.shadowRoot!.activeElement) this.words.focus();
     this.draw();
@@ -251,18 +262,27 @@ export class ChatBox extends HTMLElement {
   }
   private hit(hit: Hit): HTMLElement {
     const chat = this.client!.get(hit.chat), who = hit.from.kind === "person" ? "" : `${hit.from.name}: `;
-    const button = h("button", { type: "button", class: "entry hit ui-item", onclick: () => { this.enter(hit.chat); this.listing = false; this.stuck = false; this.target = hit; this.draw(); } },
-      h("span", { class: "ui-item-text" }, `${chat?.name ?? ""}${chat?.archived ? " (archived)" : ""}`), h("small", {}, ago(hit.at)),
+    const button = h("button", { type: "button", class: "entry hit ui-item", onclick: () => { this.enter(hit.chat); this.listing = false; this.stuck = false; this.target = hit; this.showed = null; this.draw(); } },
+      h("span", { class: "ui-item-text" }, `${chat?.name ?? ""}${chat?.archived ? " (archived)" : ""}`), h("small", {}, `${hit.aside ? "Another version, " : ""}${ago(hit.at)}`),
       h("span", { class: "said" }, who, ...hit.text.map((t, i) => (i % 2 ? h("mark", {}, t) : t))));
     button.dataset.hit = hit.message;
     return button;
   }
   /** The message to show, once it's here. */
   private target: Hit | null = null;
+  /** What was on show when its version was asked for. */
+  private showed: Message[] | null = null;
   private reach(at: OpenChat): void {
     const { target, log } = this;
     if (!target || !at.ready) return;
     const el = this.shown.get(target.message)?.el;
+    if (!el && target.aside) {
+      // It's in another version, which comes on show first, unless somebody is answering in this one.
+      if (at.busy) { this.aside.hidden = false; this.target = null; }
+      else if (!this.showed) { this.showed = at.messages; at.turn(target.message); }
+      else if (this.showed !== at.messages) this.target = null; // something came, and it isn't in there
+      return;
+    }
     // Older ones come a page at a time, until it's among them. "Try again" can have taken it away.
     if (!el) { if (at.more && (at.messages[0]?.seq ?? 0) > target.seq) at.older(); else this.target = null; return; }
     this.target = null; this.stuck = false;
@@ -337,7 +357,9 @@ export class ChatBox extends HTMLElement {
   private drawLog(): void {
     const { log } = this, at = this.at!, tall = log.scrollHeight, top = log.scrollTop, first = this.shown.keys().next().value;
     const waiting: Message[] = at.unsent.map((u) => ({ id: u.id, seq: Infinity, at: Date.now(), from: { kind: "person", name: "" }, state: "queued", parts: [...(u.context ? [{ type: "context" as const, ...u.context }] : []), ...u.files.map((f) => ({ type: "file" as const, ...f })), ...(u.text ? [{ type: "text" as const, text: u.text }] : [])] }));
-    const all = [...at.messages, ...waiting], ids = new Set(all.map((m) => m.id));
+    // A new version that isn't there yet already stands where the old one was.
+    const edited = at.unsent.find((u) => u.edits)?.edits, cut = at.messages.findIndex((m) => m.id === edited);
+    const all = [...cut < 0 ? at.messages : at.messages.slice(0, cut), ...waiting], ids = new Set(all.map((m) => m.id));
     for (const [id, { el }] of this.shown) if (!ids.has(id)) { el.remove(); this.shown.delete(id); }
     log.querySelector(".empty")?.remove();
     let before: ChildNode | null = log.firstChild;
@@ -348,12 +370,88 @@ export class ChatBox extends HTMLElement {
     this.doing.hidden = !at.activity;
     if (at.activity && this.doing.textContent !== at.activity) this.doing.textContent = at.activity;
     this.resting.hidden = !at.acts.rests;
-    if (log.lastChild !== this.resting) log.append(this.doing, this.resting);
+    if (!at.busy) this.aside.hidden = true;
+    if (log.lastChild !== this.aside) log.append(this.doing, this.resting, this.aside);
     if ((at.ready || at.gone) && !all.length) log.prepend(this.empty(at));
     // Older messages come in above, and what one was reading stays where it is.
     if (this.stuck) log.scrollTop = log.scrollHeight; else if (first && all[0] && all[0].id !== first && this.shown.has(first) && top < 400) log.scrollTop = top + log.scrollHeight - tall;
+    this.settle();
     this.reach(at);
   }
+  private scrolled(): void {
+    this.stuck = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 60;
+    this.latest.classList.toggle("on", !this.stuck);
+    this.talk.classList.toggle("moved", this.log.scrollTop > 2);
+    if (this.stuck) this.seen();
+  }
+
+  // ---- Versions of a message ----
+
+  /** Where the message was whose version was changed, so that the other one comes to the same place, and the keyboard too. */
+  private place: { id: string; top: number; way: string } | null = null;
+  private versions({ id, versions = [] }: Message, at: OpenChat): HTMLElement | null {
+    const now = versions.indexOf(id);
+    if (versions.length < 2 || now < 0) return null;
+    const way = (name: "left" | "right", label: string, to: string | undefined) => {
+      const button = iconButton(name, label, () => {
+        this.place = { id: to!, top: this.shown.get(id)!.el.offsetTop - this.log.scrollTop, way: name };
+        this.stuck = false; at.turn(to!);
+      }, name);
+      button.disabled = !to || at.busy;
+      if (at.busy) button.title = `${label}, when the answer is done`;
+      return button;
+    };
+    return h("span", { class: "versions", role: "group", "aria-label": "Versions of this message" }, way("left", "The version before", versions[now - 1]), h("span", { "aria-label": `Version ${now + 1} of ${versions.length}` }, `${now + 1} / ${versions.length}`), way("right", "The next version", versions[now + 1]));
+  }
+  private settle(): void {
+    const { place } = this, el = place && this.shown.get(place.id)?.el;
+    if (!el) return;
+    this.place = null;
+    this.log.scrollTop = el.offsetTop - place.top;
+    this.scrolled();
+    const [way, other] = [place.way, place.way === "left" ? "right" : "left"].map((w) => el.querySelector<HTMLButtonElement>(`.versions .${w}`));
+    (way?.disabled ? other : way)?.focus({ preventScroll: true });
+  }
+
+  /** Whether somebody here has said this. Nobody can change what others have said. */
+  private mine({ from }: Message): boolean { const { me } = this.client!; return from.kind === "person" && !!me && from.id === me.id; }
+  private get editing(): Editing | undefined { return this.edits.get(this.now); }
+  /** Takes a message back into the field, with its files and what the page had open then. */
+  private edit(message: Message): void {
+    if (this.at!.gone) return;
+    const { id, seq, parts } = message, about = parts.find((p) => p.type === "context");
+    if (this.editing?.id !== id) {
+      const text = parts.flatMap((p) => (p.type === "text" ? p.text : [])).join("\n\n");
+      this.edits.set(this.now, { id, seq, text, context: about ? { label: about.label, text: about.text } : null,
+        files: parts.flatMap((p) => (p.type === "file" ? { key: p.id, name: p.name, size: p.size, info: { id: p.id, name: p.name, mime: p.mime, size: p.size } } : [])) });
+      this.words.value = text; this.chipKey = "";
+    }
+    this.drawNow();
+    this.words.focus(); this.words.setSelectionRange(this.words.value.length, this.words.value.length);
+    const el = this.shown.get(id)?.el, { log } = this;
+    if (el && (el.offsetTop < log.scrollTop || el.offsetTop + el.offsetHeight > log.scrollTop + log.clientHeight)) log.scrollTop = el.offsetTop - 24;
+  }
+  /** Goes on with what was being written before. */
+  private unedit(): void {
+    this.edits.delete(this.now);
+    this.words.value = this.recall<string>(`draft:${this.now}`) ?? ""; this.chipKey = "";
+    this.draw(); this.words.focus();
+  }
+  /** What comes of it, said before it's sent. */
+  private drawEdit(): void {
+    const { editing } = this, at = this.at!;
+    this.editBar.hidden = !editing || at.gone;
+    if (editing) this.words.setAttribute("aria-describedby", "editing"); else this.words.removeAttribute("aria-describedby");
+    if (!editing) return;
+    const where = at.messages.findIndex((m) => m.id === editing.id), message = at.messages[where], after = at.messages.slice(where + 1);
+    const stands = message && standsOf(after), names = [...stands?.done ?? [], ...stands?.chats.map((c) => c.name) ?? []];
+    const says = !message && !(at.more && (at.messages[0]?.seq ?? 0) > editing.seq) ? ["It isn't on show any more. What you send is one more version of it."]
+      : message?.state === "queued" ? ["Nobody has read it yet, so it's only changed."]
+      : [after.some((m) => m.state === "working") && "The answer that is going on stops.", "The old version is kept, with what came after it.", names.length > 0 && `Not undone: ${listed(names)}.`];
+    const text = says.filter(Boolean).join(" ");
+    if (this.editNote.textContent !== text) this.editNote.textContent = text;
+  }
+
   private empty(at: OpenChat): HTMLElement {
     const says = (title: string, ...more: (Node | false | undefined)[]) => h("div", { class: "empty ui-empty" }, h("h3", { class: "ui-title" }, title), ...more), press = (label: string, onclick: () => void) => h("button", { type: "button", class: "ui-button", onclick }, label);
     if (at.gone) return says("This chat was deleted", h("p", {}, this.words.value ? "What you were writing is still below, so you can copy it." : "Somebody deleted it while it was open here."), h("div", { class: "ui-row" }, press("Go to Main", () => this.enter("main"))));
@@ -369,7 +467,8 @@ export class ChatBox extends HTMLElement {
     let kept = this.shown.get(message.id);
     if (!kept) { kept = { el: h("article"), blocks: [], keys: [], state: "" }; kept.el.append(h("div", { class: "parts" })); this.shown.set(message.id, kept); }
     const { el, blocks, keys } = kept, parts = el.querySelector(".parts")!;
-    el.className = `ui-message ${from.kind} ${state}${message.alone ? " alone" : ""}${el.classList.contains("found") ? " found" : ""}`;
+    const mine = this.mine(message) && !!message.seq && message.seq !== Infinity;
+    el.className = `ui-message ${from.kind} ${state}${message.alone ? " alone" : ""}${this.editing?.id === message.id ? " editing" : ""}${el.classList.contains("found") ? " found" : ""}`;
     const groups = grouped(message.parts);
     while (blocks.length > groups.length) { blocks.pop()!.remove(); keys.pop(); }
     groups.forEach((group, i) => {
@@ -381,20 +480,23 @@ export class ChatBox extends HTMLElement {
       blocks[i] = block; keys[i] = key;
     });
     el.setAttribute("aria-busy", String(state === "working")); // so that a screen reader waits for all of it
-    const foot = JSON.stringify([state, message.error, last, from.name, at.agents.length]);
+    const foot = JSON.stringify([state, message.error, last, from.name, at.agents.length, mine, message.versions, at.busy && !!(message.versions || state === "queued"), message.gone]);
     if (kept.state !== foot) {
       kept.state = foot;
       for (const old of [...el.children]) if (old !== parts) old.remove();
       const time = new Date(message.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
       if (from.kind === "chat") parts.before(h("header", {}, icon("chat"), `From ${from.name}`, h("small", {}, time)));
       if (from.kind === "agent" && from.name) parts.before(h("header", {}, face(from.name), from.name, h("small", { title: message.alone ? "It went on by itself, after another chat was done" : null }, message.alone ? `${time}, on its own` : time)));
-      const says = { queued: at.busy ? "Goes along with the next answer" : "", stopped: "Stopped", cut: "The server went away in the middle of this.", failed: message.error ?? (from.kind === "chat" ? "" : "It didn't work."), done: "", working: "" }[state];
+      const says = { queued: at.busy ? "Goes along with the next answer" : "", stopped: "Stopped", cut: "The server went away in the middle of this.", failed: message.error ?? (from.kind === "chat" ? "" : "It didn't work."), done: "", working: "" }[state] || (message.gone ? "Something was edited there since, so that chat no longer says this." : "");
       const text = message.parts.flatMap((p) => (p.type === "text" ? p.text : [])).join("\n\n").trim();
-      if (says || (from.kind === "agent" && state === "done" && text)) {
+      el.classList.toggle("quiet", mine && !says && !message.versions);
+      if (says || mine || (from.kind === "agent" && state === "done" && text)) {
         const copying = h("button", { type: "button", class: "ui-button ui-plain", title: "Copy as Markdown", onclick: () => void copy(text, copying) }, icon("copy"), "Copy");
         el.append(h("footer", {}, says && h("span", { class: state === "failed" || state === "cut" ? "ui-bad" : null }, says),
           from.kind === "agent" && last && ["failed", "stopped", "cut"].includes(state) && h("button", { type: "button", class: "ui-button ui-plain", onclick: () => { this.stuck = true; at.retry(); } }, icon("refresh"), "Try again"),
-          from.kind === "agent" && state === "done" && text && copying));
+          from.kind === "agent" && state === "done" && text && copying,
+          this.versions(message, at),
+          mine && h("button", { type: "button", class: "ui-button ui-plain", title: "Edit this message", onclick: () => this.edit(at.messages.find((m) => m.id === message.id) ?? message) }, icon("edit"), "Edit")));
       }
     }
     return el;
@@ -413,7 +515,7 @@ export class ChatBox extends HTMLElement {
       }
       case "context": return h("p", { class: "about", title: part.text.slice(0, 500) }, icon("page"), h("span", {}, part.label));
       case "file": return this.drawFile(part, at);
-      case "stands": return h("p", { class: "about" });
+      case "stands": { const names = [...part.done, ...part.chats.map((c) => c.name)]; return h("p", { class: "about", title: names.join("\n") }, icon("check"), h("span", {}, `Done in another version, and not undone: ${listed(names)}`)); }
       case "chat": return h("button", { type: "button", class: "to-chat ui-button", disabled: this.lost(part.chat), onclick: () => this.enter(part.chat) }, icon("chat"), h("span", {}, part.name), this.lost(part.chat) ? h("small", {}, "Deleted") : icon("right"));
       case "question": {
         const open = message.state === "working" && part.answer === undefined, text = h("div", { class: "ui-prose" }), el = h("div", { class: `question ui-card${open ? " open" : ""}` }, text);
@@ -458,7 +560,7 @@ export class ChatBox extends HTMLElement {
 
   // ---- Writing ----
 
-  private get attached(): Attachment[] { let all = this.files.get(this.now); if (!all) this.files.set(this.now, all = []); return all; }
+  private get attached(): Attachment[] { if (this.editing) return this.editing.files; let all = this.files.get(this.now); if (!all) this.files.set(this.now, all = []); return all; }
   private attach(files: File[]): void {
     if (this.at!.gone) return;
     const { attached, now } = this, at = this.at!;
@@ -475,6 +577,8 @@ export class ChatBox extends HTMLElement {
   private given(): Context | null {
     let now: Context | null = null;
     try { now = this.context?.() ?? null; } catch (e) { console.error(e); }
+    // An edited message keeps what it was about. If the page still has that open, it goes along as it is now.
+    if (this.editing) { const { context } = this.editing; return context && now?.label === context.label ? { label: context.label, text: String(now.text) } : context; }
     return now && now.label !== this.left ? { label: String(now.label), text: String(now.text) } : null;
   }
   private chipKey = "";
@@ -483,16 +587,18 @@ export class ChatBox extends HTMLElement {
     if (key === this.chipKey) return;
     this.chipKey = key;
     const chip = (name: string, gone: () => void, className = "", more = "") => h("span", { class: `chip ui-chip ui-bare ${className}`, title: more || null }, h("span", {}, name), more && h("small", {}, more), iconButton("close", `Leave out ${name}`, () => { gone(); this.chipKey = ""; this.drawChips(); this.drawWrite(); }));
-    this.chips.replaceChildren(...(about ? [chip(about.label, () => { this.left = about.label; }, "about")] : []),
+    this.chips.replaceChildren(...(about ? [chip(about.label, () => { if (this.editing) this.editing.context = null; else this.left = about.label; }, "about")] : []),
       ...attached.map((a) => chip(a.name, () => { attached.splice(attached.indexOf(a), 1); }, a.error ? "wrong" : a.info ? "" : "going", a.error ?? (a.info ? size(a.size) : "Uploading"))));
     this.chips.hidden = !this.chips.childElementCount;
   }
   private drawWrite(): void {
+    this.drawEdit();
     const at = this.at!, some = !!this.words.value.trim() || this.attached.some((a) => a.info), going = this.attached.some((a) => !a.info && !a.error);
     this.form_.hidden = at.gone && !this.words.value; this.words.readOnly = at.gone;
     this.form_.classList.toggle("over", at.gone);
     this.words.placeholder = at.busy ? "Add something for the next answer" : this.getAttribute("placeholder") ?? "Write a message";
     this.words.style.height = "auto"; this.words.style.height = `${Math.min(this.words.scrollHeight, 200)}px`;
+    if (this.stuck) this.log.scrollTop = this.log.scrollHeight; // the field may have taken some of its room
     this.halt.hidden = !at.busy;
     this.go.hidden = at.busy && !some;
     this.go.disabled = !some || going || at.gone;
@@ -504,8 +610,11 @@ export class ChatBox extends HTMLElement {
   private send(): void {
     const at = this.at!, text = this.words.value.trim(), files = this.attached.flatMap((a) => a.info ?? []);
     if (at.gone || (!text && !files.length) || this.attached.some((a) => !a.info && !a.error)) return;
-    at.send(text, files, this.given());
-    this.words.value = ""; this.attached.length = 0; this.chipKey = ""; this.stuck = true;
+    const { editing } = this;
+    at.send(text, files, this.given(), editing?.id);
+    this.chipKey = ""; this.stuck = true;
+    if (editing) return this.unedit();
+    this.words.value = ""; this.attached.length = 0;
     this.keepDraft(); this.draw();
   }
   private models(): { id: string; name: string; about?: string }[] { const { at } = this; return (at?.agent && at.models.get(at.agent.name)?.models) ?? []; }
@@ -532,7 +641,7 @@ export class ChatBox extends HTMLElement {
   private key(name: string): string { return `chat-box:${this.getAttribute("src") ?? "/chat"}:${name}`; }
   private recall<T>(name: string): T | undefined { try { return JSON.parse(localStorage.getItem(this.key(name)) ?? "null") ?? undefined; } catch { return undefined; } }
   private remember(name: string, value: unknown): void { try { if (value === undefined || value === "") localStorage.removeItem(this.key(name)); else localStorage.setItem(this.key(name), JSON.stringify(value)); } catch { /* a page may not be allowed to */ } }
-  private keepDraft(): void { this.remember(`draft:${this.now}`, this.words.value); }
+  private keepDraft(): void { if (this.editing) this.editing.text = this.words.value; else this.remember(`draft:${this.now}`, this.words.value); }
 
   private resizing(): void {
     const to = (width: number) => {
@@ -563,6 +672,8 @@ function soon(run: () => void): () => void {
   const frame = requestAnimationFrame(go), timer = setTimeout(go, 200);
   return stop;
 }
+/** A few names, and how many more there are. */
+const listed = (names: string[]): string => (names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));
 function listen(on: EventTarget, name: string, f: () => void): () => void { on.addEventListener(name, f); return () => on.removeEventListener(name, f); }
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 function ago(at: number): string {

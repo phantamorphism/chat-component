@@ -4,11 +4,11 @@ import { DurableObject } from "cloudflare:workers";
 import type { Agent, AgentEvent, Env, Found, Tool, Turn } from "../agent";
 import { LIMITS } from "../protocol";
 import type { Acts, ChatAsk, ChatFrame, ChatState, FileInfo, Hit, Message, Part, Person, Pick } from "../protocol";
+import { line, standsOf, toldIn } from "../versions";
+import type { Row } from "../versions";
 import { around, has, unmarked } from "../words";
 import { control } from "./control";
 import type { DeskObject } from "./desk";
-import { line, standsOf, toldIn } from "./versions";
-import type { Row } from "./versions";
 
 /** What serveChat hands to both kinds of object. */
 export interface Setup {
@@ -445,7 +445,7 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
   }
   private show(text: string | null): void { if (text !== this.activity) this.say({ t: "activity", text: this.activity = text }); }
 
-  // ---- Versions. What they are is in versions.ts. ----
+  // ---- Versions. What they are is in ../versions.ts. ----
 
   /** Puts a new version in the place of a message, and carries over what has nothing to do with the old one. */
   private edit(old: Kept, next: Fresh): void {

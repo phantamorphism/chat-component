@@ -27,7 +27,7 @@ const OWN = {
   beside: "M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM14.5 4.5v15",
   float: "M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM12.5 12h4.5v4h-4.5z",
 };
-export type Icon = keyof typeof OWN | "attach" | "chat" | "check" | "close" | "copy" | "down" | "end" | "left" | "page" | "plus" | "refresh" | "right" | "send" | "side" | "stop";
+export type Icon = keyof typeof OWN | "attach" | "chat" | "check" | "close" | "copy" | "down" | "edit" | "end" | "left" | "page" | "plus" | "refresh" | "right" | "send" | "side" | "stop";
 export function icon(name: Icon): Element {
   if (!(name in OWN)) return drawing(name);
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
