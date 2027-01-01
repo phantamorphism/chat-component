@@ -36,11 +36,13 @@ export type Part =
   /** What the page around the chat sent along: what is open there, or selected. */
   | { type: "context"; label: string; text: string }
   /** Something the agent did. */
-  | { type: "step"; id: string; title: string; state: "running" | "done" | "failed"; detail?: string }
+  | { type: "step"; id: string; title: string; state: "running" | "done" | "failed"; detail?: string; /** It only looked at something, so nothing is different after it. */ reads?: boolean; /** The answer ended in the middle of it, so it may be done or not. */ cut?: boolean }
   /** The agent waits for this answer. */
   | { type: "question"; id: string; text: string; options: string[]; /** Whether an answer in one's own words counts too. */ free: boolean; answer?: string }
   /** Another chat that was started or told something. */
-  | { type: "chat"; chat: string; name: string };
+  | { type: "chat"; chat: string; name: string }
+  /** What was done in versions that are no longer on show, when this was written. It wasn't undone. */
+  | { type: "stands"; done: string[]; chats: { id: string; name: string }[] };
 
 export interface Message {
   id: string;
@@ -53,6 +55,12 @@ export interface Message {
   error?: string;
   /** Nobody had written: the main chat went on by itself, because of what came from another chat. */
   alone?: boolean;
+  /** It was edited: the ids of all its versions, the oldest first, with its own among them. Only one is on show, with what was said after it. */
+  versions?: string[];
+  /** A result from another chat: the answer there that it comes from. */
+  of?: string;
+  /** That answer is no longer what the other chat shows, because something was edited there. */
+  gone?: boolean;
 }
 
 /** A message that was found, with the words around what was looked for. */
@@ -64,6 +72,8 @@ export interface Hit {
   from: Message["from"];
   /** Every second piece is one of the words. */
   text: string[];
+  /** It's in a version that isn't on show. `turn` puts it there. */
+  aside?: boolean;
 }
 
 export interface Model { id: string; name: string; about?: string }
@@ -96,6 +106,10 @@ export type DeskAsk =
 export type ChatFrame =
   | { t: "open"; messages: Message[]; more: boolean; activity: string | null; agents: AgentInfo[]; /** What would have to be there, when nobody can answer. */ needs: string[]; pick: Pick; acts: Acts }
   | { t: "older"; messages: Message[]; more: boolean }
+  /** Another version is on show, or a new one was made. These take the place of all messages. */
+  | { t: "turned"; messages: Message[]; more: boolean }
+  /** What the page has sent was there already, in a version that isn't on show. */
+  | { t: "taken"; id: string }
   /** A message that is new, or takes the place of the one with its id. */
   | { t: "message"; message: Message }
   /** The next piece of a text that is being written. */
@@ -108,7 +122,9 @@ export type ChatFrame =
   | { t: "host"; name: string; detail: unknown };
 /** From the page, about one chat. */
 export type ChatAsk =
-  | { t: "send"; /** Made by the page, so that sending twice is sending once. */ id: string; text: string; files: FileInfo[]; context: { label: string; text: string } | null }
+  | { t: "send"; /** Made by the page, so that sending twice is sending once. */ id: string; text: string; files: FileInfo[]; context: { label: string; text: string } | null; /** The message that this is a new version of. What came after that one is no longer on show, and this one is answered. */ edits?: string }
+  /** Shows the version with this message in it. Not while somebody answers. */
+  | { t: "turn"; id: string }
   | { t: "stop" }
   | { t: "retry" }
   | { t: "answer"; question: string; text: string }

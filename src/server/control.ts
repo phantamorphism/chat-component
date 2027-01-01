@@ -12,7 +12,7 @@ export function control(desk: DurableObjectStub<DeskObject>, person: Person, spe
   const id = string("The chat's id, from chat_list");
   const named = async (chat: unknown) => (await desk.list()).find((c) => c.id === chat);
   return [
-    { name: "chat_list", description: "The person's other chats, with how each one stands: idle, working, waiting for the person, or failed.", input: object({}), title: "Looking at the chats",
+    { name: "chat_list", description: "The person's other chats, with how each one stands: idle, working, waiting for the person, or failed.", input: object({}), title: "Looking at the chats", reads: true,
       run: async () => JSON.stringify((await desk.list()).filter((c) => !c.main).map(({ id, name, state, last, archived }) => ({ id, name, state, last, ...(archived && { archived }) }))) },
     { name: "chat_start", description: "Starts a chat with an agent of its own and gives it something to do. It knows nothing but what you tell it. Returns at once. What comes of it arrives here as a message.",
       input: object({ name: string("A short name for the list"), text: string("What to do, with everything it needs to know") }, "name", "text"), title: ({ name }) => `Starting ${name}`,
@@ -25,7 +25,7 @@ export function control(desk: DurableObjectStub<DeskObject>, person: Person, spe
       } },
     { name: "chat_tell", description: "Says something in one of the chats. If it's busy, it takes that up when it's done. The answer arrives here as a message.", input: object({ chat: id, text: string("What to say") }, "chat", "text"), title: "Telling a chat",
       run: async (input) => { const to = text(input.chat, "chat"), what = text(input.text, "text"); if (!(await named(to))) throw new Error("There is no such chat."); spend(); const chat = await desk.tellChat(to, what, person); return { text: `Told ${chat.name}.`, chat: { id: chat.id, name: chat.name } }; } },
-    { name: "chat_read", description: "The last messages of one of the chats.", input: object({ chat: id, last: { type: "integer", minimum: 1, maximum: 50, description: "How many. 10 if left out" } }, "chat"), title: "Reading a chat",
+    { name: "chat_read", description: "The last messages of one of the chats.", input: object({ chat: id, last: { type: "integer", minimum: 1, maximum: 50, description: "How many. 10 if left out" } }, "chat"), title: "Reading a chat", reads: true,
       run: async (input) => JSON.stringify(await desk.readChat(text(input.chat, "chat"), input.last ?? 10)) },
     { name: "chat_stop", description: "Stops what one of the chats is doing.", input: object({ chat: id }, "chat"), title: "Stopping a chat",
       run: async (input) => (await desk.stopChat(text(input.chat, "chat")) ? "Stopped." : "It wasn't doing anything.") },

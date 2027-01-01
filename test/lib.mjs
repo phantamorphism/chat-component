@@ -64,6 +64,12 @@ export async function demo({ vars = {}, agents, main, data = mkdtempSync(join(tm
     const socket = new WebSocket(`${base.replace("http", "ws")}/chat/live${path}`, { headers: { origin }, ...(pass && { protocols: ["chat", `pass.${pass}`] }) });
     const page = { socket, frames: [], messages: [], chats: [], say: (m) => socket.send(JSON.stringify(m)),
       send: (text, more = {}) => { const id = crypto.randomUUID(); page.say({ t: "send", id, text, files: [], context: null, ...more }); page.sent = more.id ? page.sent : id; return id; },
+      /** Sends a new version of a message. */
+      edit: (message, text, more = {}) => page.send(text, { edits: message.id, ...more }),
+      /** Shows another version, and waits for it. */
+      turn: async (id) => { page.say({ t: "turn", id }); await until("the other version", () => page.messages.some((m) => m.id === id)); },
+      /** What is on show: who, and the first words. */
+      said: () => page.messages.map((m) => `${m.from.kind === "chat" ? m.from.name : m.from.kind}: ${page.text(m).split("\n")[0].slice(0, 30)}`),
       text: (m = page.messages.at(-1)) => m?.parts.filter((p) => p.type === "text").map((p) => p.text).join("") ?? "",
       /** The answer to what was sent last, when it's there. */
       done: (state = "done", ms) => until(`an answer that is ${state}`, () => { const m = page.messages.at(-1), at = page.messages.findIndex((x) => x.id === page.sent); return at >= 0 && page.messages.length - 1 > at && m.from.kind === "agent" && m.state === state && m; }, ms) };
@@ -72,7 +78,8 @@ export async function demo({ vars = {}, agents, main, data = mkdtempSync(join(tm
       const m = JSON.parse(data);
       page.frames.push(m);
       if (m.t === "open") page.messages = m.messages;
-      if (m.t === "message") { const at = page.messages.findIndex((x) => x.id === m.message.id); if (at < 0) page.messages.push(m.message); else page.messages[at] = m.message; }
+      if (m.t === "turned") page.messages = m.messages;
+      if (m.t === "message") { const at = page.messages.findIndex((x) => x.seq === m.message.seq); if (at < 0) page.messages.push(m.message); else page.messages[at] = m.message; }
       if (m.t === "add") { const part = page.messages.find((x) => x.id === m.id)?.parts[m.part]; if (part) part.text += m.text; }
       if (m.t === "open" || m.t === "acts") page.acts = m.acts;
       if (m.t === "gone") page.chats = page.chats.filter((c) => c.id !== m.id);

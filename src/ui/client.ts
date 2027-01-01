@@ -52,6 +52,8 @@ class Wire<Ask, Frame> {
 export class ChatClient extends Store {
   chats: ChatInfo[] = [];
   live = false;
+  /** Who is here, as the server knows them. */
+  me: { id: string; name: string } | null = null;
   /** Whether the list has come at least once. */
   ready = false;
   /** What the server sends for the page around the chat. */
@@ -77,7 +79,7 @@ export class ChatClient extends Store {
     if (frame.t === "gone") { this.chats = this.chats.filter((c) => c.id !== frame.id); this.gone(frame.id); }
     else if (frame.t === "desk") {
       const before = this.chats;
-      this.chats = frame.chats; this.ready = true;
+      this.chats = frame.chats; this.ready = true; this.me = frame.me;
       // Deleted while there was no connection.
       for (const { id } of before) if (!this.get(id)) this.gone(id);
     }
@@ -158,6 +160,11 @@ export class OpenChat extends Store {
       case "older":
         if (frame.messages.length && this.messages.some((m) => m.seq === frame.messages[0]!.seq)) return;
         this.messages = [...frame.messages, ...this.messages]; this.more = frame.more; break;
+      case "turned":
+        Object.assign(this, { messages: frame.messages, more: frame.more, asked: 0 });
+        this.unsent = this.unsent.filter((u) => !frame.messages.some((m) => m.id === u.id));
+        break;
+      case "taken": this.unsent = this.unsent.filter((u) => u.id !== frame.id); break;
       case "message": {
         const { message } = frame;
         this.unsent = this.unsent.filter((u) => u.id !== message.id);
@@ -180,12 +187,15 @@ export class OpenChat extends Store {
     }
     this.changed();
   }
-  send(text: string, files: FileInfo[] = [], context: { label: string; text: string } | null = null): void {
-    const ask = { t: "send" as const, id: crypto.randomUUID(), text, files, context };
+  /** `edits`: the message that this is a new version of. The old one is kept, with what came after it. */
+  send(text: string, files: FileInfo[] = [], context: { label: string; text: string } | null = null, edits?: string): void {
+    const ask = { t: "send" as const, id: crypto.randomUUID(), text, files, context, ...(edits && { edits }) };
     this.unsent.push(ask);
     this.wire.say(ask); // if this gets lost, it goes again with the next connection, and the server knows it by its id
     this.changed();
   }
+  /** Shows the version that this message is in, to everybody who has the chat open. Not while somebody answers. */
+  turn(id: string): void { this.wire.say({ t: "turn", id }); }
   stop(): void { this.wire.say({ t: "stop" }); }
   retry(): void { this.wire.say({ t: "retry" }); }
   answer(question: string, text: string): void { this.wire.say({ t: "answer", question, text }); }

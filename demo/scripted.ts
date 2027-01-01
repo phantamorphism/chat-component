@@ -35,9 +35,9 @@ async function* respond(turn: Turn): AsyncGenerator<AgentEvent | string> {
   } else if (/\bfail\b/i.test(asked)) { yield* say("I'll try"); throw new Error("This is what it looks like when an answer fails."); }
   else {
     const files = news.flatMap((m) => m.parts).filter((p) => p.type === "file");
-    yield { type: "step", id: "look", title: "Reading what you wrote", state: "running" };
+    yield { type: "step", id: "look", title: "Reading what you wrote", state: "running", reads: true };
     await pause(500, signal);
-    yield { type: "step", id: "look", title: "Reading what you wrote", state: "done", detail: asked };
+    yield { type: "step", id: "look", title: "Reading what you wrote", state: "done", detail: asked, reads: true };
     yield* say(`There is no model behind this. It's a script that shows what the chat can do${files.length ? `, and it got ${files.length === 1 ? "your file" : `your ${files.length} files`}` : ""}.\n\n1. **Other chats:** write \`start Venue: ask what it costs\`\n2. **The page around it:** write \`put "Book the band" in the note\`\n3. **A failure:** write \`fail\`\n\n\`\`\`js\nbox.context = () => ({ label: "Launch note", text });\n\`\`\`\n\nWith Claude Code, or an API key, an agent answers in its place.`);
   }
 }
