@@ -1,6 +1,6 @@
 {
   "name": "chat-component",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "A chat for any web app: one element, floating or as a sidebar, with many chats, one that runs the others, and a plugin for whatever answers. Runs on workerd and on Cloudflare Workers.",
