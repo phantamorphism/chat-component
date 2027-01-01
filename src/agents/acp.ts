@@ -100,9 +100,13 @@ async function* respond(helper: Helper, options: AcpOptions, turn: Turn): AsyncG
     const news = fresh(turn.messages), earlier = turn.messages.slice(resumed && place ? place.knows : 0, turn.messages.length - news.length);
     const past = [...new Set([...before?.past ?? [], ...(before ? [before.session] : [])])].filter((s) => s !== session);
     const now: Remembered = { session, cwd: line.cwd, model: turn.model, ...(past.length && { past }), at: turn.id, to: news.at(-1)?.id, ends: before?.ends };
-    turn.memory.set(now);
-    line.ended = (cursor) => turn.memory.set({ ...now, ends: { ...now.ends, [turn.id]: [session, cursor] } } satisfies Remembered);
-    const done = line.ask("session/prompt", { sessionId: session, prompt: await prompt(turn, earlier, news, line.takes) });
+    if (line.keeps) {
+      turn.memory.set(now);
+      line.ended = (cursor) => turn.memory.set({ ...now, ends: { ...now.ends, [turn.id]: [session, cursor] } } satisfies Remembered);
+    }
+    // helper/codex.mjs takes what was said before as the turns that it was.
+    const apart = line.takes._meta?.earlier === true && earlier.length > 0;
+    const done = line.ask("session/prompt", { sessionId: session, prompt: await prompt(turn, apart ? [] : earlier, news, line.takes), ...(apart && { _meta: { earlier: turns(earlier, 100_000).map(({ role, content }) => ({ role, content })) } }) });
     const halt = () => line.tell("session/cancel", { sessionId: session });
     signal.addEventListener("abort", halt);
     done.then(({ stopReason }) => events.end(stopReason === "refusal" ? new Error(`${options.label} declined to answer this.`) : stopReason === "max_tokens" ? new Error("The answer got too long. Ask for it in smaller parts.") : undefined), (e) => events.end(e));
@@ -140,6 +144,8 @@ class Line {
   cwd = "";
   /** What a prompt may hold besides text. */
   takes: Json = {};
+  /** Whether it has anything of a session when it has ended. If not, there is nothing to go on with and nothing to delete. */
+  get keeps(): boolean { return !!(this.able.sessionCapabilities?.resume || this.able.sessionCapabilities?.delete); }
   /** Resolves when the program is gone before it was done. */
   lost: Promise<Error>;
   private able: Json = {};
@@ -283,5 +289,5 @@ function channel<T>() {
 /** Claude Code, without its own tools, settings and servers: it can talk, and use what the host gives it. */
 export const claudeCode = acp({ name: "claude-code", label: "Claude Code", mode: "default",
   meta: { claudeCode: { options: { tools: [], settingSources: [], strictMcpConfig: true, allowedTools: ["mcp__chat"] } } } });
-/** Codex. Its own tools can't be taken away over ACP, so it isn't among the built-in ones until somebody has tried that. */
-export const codex = acp({ name: "codex", label: "Codex", mode: "read-only" });
+/** Codex, without its own tools, settings and servers. helper/codex.mjs sees to that, and Codex keeps nothing of a chat there. */
+export const codex = acp({ name: "codex", label: "Codex" });
