@@ -1,5 +1,6 @@
 // A small host: a note that people and agents write in, with the chat beside it. It shows all that a host has to do.
 import { DurableObject } from "cloudflare:workers";
+import app from "../app.json";
 import { builtInAgents } from "../src/agents";
 import { serveChat } from "../src/server";
 import type { ChatEnv, Tool } from "../src/server";
@@ -8,8 +9,12 @@ import { scripted } from "./scripted";
 
 interface Env extends ChatEnv { NOTES: DurableObjectNamespace<Note> }
 const ME = { id: "me", name: "Me" };
-/** The demo has no sign-in, so only this machine may use it. A page elsewhere can give its own domain this address, but not this name. */
-const here = (request: Request) => ["localhost", "127.0.0.1"].includes(new URL(request.url).hostname);
+/**
+ * The demo has no sign-in, so only this machine may use it. A page elsewhere can give its own domain this address, but not
+ * these names. In a browser Cell gives each app a name of its own, <id>.<the core's name>.cell.localhost, and only this app's is taken.
+ */
+const IN_CELL = new RegExp(`^${app.id.replaceAll(".", "\\.")}\\.[a-z0-9-]+\\.cell\\.localhost$`);
+const here = (request: Request) => { const { hostname } = new URL(request.url); return ["localhost", "127.0.0.1"].includes(hostname) || IN_CELL.test(hostname); };
 
 const chat = serveChat({
   path: "/chat",
