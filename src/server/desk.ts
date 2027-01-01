@@ -140,9 +140,9 @@ export class DeskObject extends DurableObject<ChatEnv> {
     this.ctx.storage.sql.exec("UPDATE chats SET state = ?, at = ?, last = ?, seq = ? WHERE id = ?", state, at, last, seq, id);
     this.tell(id);
   }
-  /** What came of something the main chat asked for. `wakes`: it may act on that by itself. */
-  async heard(id: string, name: string, text: string, ok: boolean, wakes: boolean): Promise<void> {
-    if (this.rows("id = ?", id).length) await this.chat(MAIN).hear(crypto.randomUUID(), id, name, text, ok, wakes);
+  /** What came of something the main chat asked for. `answer`: which one it was, so that it hears of it once. `wakes`: it may act on that by itself. */
+  async heard(answer: string, id: string, name: string, text: string, ok: boolean, wakes: boolean): Promise<void> {
+    if (this.rows("id = ?", id).length) await this.chat(MAIN).hear(answer, id, name, text, ok, wakes);
   }
 
   // ---- Pages ----

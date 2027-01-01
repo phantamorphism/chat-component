@@ -56,7 +56,12 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
       CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS pieces (file TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (file, n));`);
     // An answer lives in memory. If the server went away in the middle of one, say so, and don't leave it looking busy.
-    for (const message of this.read("state = 'working'")) this.save({ ...closed(message), state: "cut" });
+    // The alarm of that answer is still set. It tells the main chat, also when nobody comes here.
+    for (const message of this.read("state = 'working'")) {
+      this.save({ ...closed(message), state: "cut" });
+      if (this.self?.main && message.alone) this.self = { ...this.self, held: true };
+      this.report();
+    }
   }
 
   private get self(): Self | undefined { return this.ctx.storage.kv.get<Self>("self"); }
@@ -78,9 +83,9 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
     this.go();
     return true;
   }
-  /** What came of something in another chat. With `wakes`, this one may act on it by itself. */
+  /** What came of something in another chat. With `wakes`, this one may act on it by itself. Twice with one id is once. */
   hear(id: string, chat: string, name: string, text: string, ok: boolean, wakes: boolean): void {
-    if (!this.self) return;
+    if (!this.self || this.read("id = ?", "", id).length) return;
     this.put({ id, at: Date.now(), from: { kind: "chat", name, id: chat }, parts: [{ type: "text", text }, { type: "chat", chat, name }], state: ok ? "done" : "failed" });
     if (wakes && this.setup.acts && !this.self.still) { this.self = { ...this.self, wake: true }; this.soon(); }
     this.report();
@@ -278,14 +283,26 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
     this.report();
     this.tellActs();
     this.gathering = false;
-    this.ctx.storage.setAlarm(Date.now() + BEAT_MS);
+    this.beat();
     this.ctx.waitUntil(this.answer(this.run));
   }
-  /** Keeps the object here while somebody answers. Otherwise it's time for the main chat to act. */
-  alarm(): void {
-    if (this.run) { this.ctx.storage.setAlarm(Date.now() + BEAT_MS); return; }
+  /** All chats have theirs at the same moment. So after the server was away, what they tell the main chat comes in together. */
+  private beat(): void { const now = Date.now(); this.ctx.storage.setAlarm(now - (now % BEAT_MS) + BEAT_MS); }
+  /** Keeps the object here while somebody answers. Otherwise it's time for the main chat to act, and for another one to tell it what it couldn't before. */
+  async alarm(): Promise<void> {
+    if (this.run) return this.beat();
     this.gathering = false;
-    if (this.self?.wake && this.may) this.go("alone");
+    if (this.self?.wake && this.may) return this.go("alone");
+    await this.tellMain(); // when this fails, the alarm comes again
+  }
+  /** Tells the main chat what came of the last answer, if it waits for that. It still waits until this has worked. */
+  private async tellMain(): Promise<void> {
+    const { self } = this, last = () => this.read("json_extract(body, '$.from.kind') = 'agent'", "ORDER BY seq DESC LIMIT 1")[0], done = last();
+    if (!self?.reports || this.run || !done) return;
+    const text = done.state === "stopped" ? "Stopped before it was finished." : done.state === "cut" ? "The server went away in the middle of this, so it isn't finished." : done.error ?? (plain(done) || "Done.");
+    await this.desk.heard(done.id, self.id, self.name, cut(text, 2000), done.state === "done", done.state !== "stopped");
+    // It may have asked for something else in the meantime.
+    if (this.self && last()?.id === done.id) this.self = { ...this.self, reports: false };
   }
 
   private async answer(run: Run): Promise<void> {
@@ -317,12 +334,7 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
     this.put(done);
     this.show(null);
     if (this.self?.main && (done.state === "stopped" || (done.alone && error))) this.self = { ...this.self, held: true };
-    const { self } = this;
-    if (self?.reports && !this.read("state = 'queued'", "LIMIT 1").length) {
-      this.self = { ...self, reports: false };
-      const text = done.state === "stopped" ? "Stopped before it was finished." : done.error ?? (plain(done) || "Done.");
-      this.ctx.waitUntil(this.desk.heard(self.id, self.name, cut(text, 2000), done.state === "done", done.state !== "stopped").catch(console.error));
-    }
+    if (!this.read("state = 'queued'", "LIMIT 1").length) this.ctx.waitUntil(this.tellMain().catch(console.error));
     this.report();
     this.go();
     this.soon();

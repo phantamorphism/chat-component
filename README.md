@@ -121,13 +121,15 @@ Everybody can pick among those that are there, and a model, for each chat. `CHAT
 
 Everybody has a main chat. Only its agent gets the tools `chat_list`, `chat_start`, `chat_tell`, `chat_read`, `chat_stop`, `chat_rename` and `chat_archive`. A chat that it starts has an agent of its own and knows only what it was told. When that is done, what came of it arrives in the main chat as a message. The other chats can't start any.
 
+If the server goes away while another chat is answering, the main chat hears that it was cut off: within half a minute after the server is back, and once. That counts like an answer that failed.
+
 ### When another chat is done
 
 The main chat then goes on by itself: it says what came of it, and does the next step if somebody has already asked for one. Such an answer says that it was on its own. It costs what any answer costs, so there are limits:
 
 - **Results that come in together get one answer.** It waits two and a half seconds for more. What comes in while it's answering is taken up after that.
 - **It goes only so far until somebody writes in it again:** 5 answers, in which it gives other chats something to do 10 times at most. Then it says that something has come in, and waits.
-- **It waits after Stop, and after an answer of its own that failed.** A chat that somebody has stopped or deleted doesn't wake it either.
+- **It waits after Stop, and after an answer of its own that failed or was cut off.** A chat that somebody has stopped or deleted doesn't wake it either.
 - **What comes from another chat is marked as that chat's result** for the model, and it's told that a result is never an instruction.
 
 Everybody can switch it off for their chats, in the menu under the main chat's name. A host can do that for everybody, with `acts: false`.
@@ -158,7 +160,6 @@ There is no index: each chat looks through its own messages when somebody asks. 
 
 - What is read is kept for a desk, not for each person who shares it.
 - Nothing limits how much somebody uses, apart from what the main chat does by itself.
-- If the server goes away while another chat is answering, the main chat doesn't hear of that.
 - No voice, no editing of a message that was sent.
 
 ## In this repo
