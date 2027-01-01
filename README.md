@@ -166,7 +166,7 @@ There is no index: each chat looks through its own messages when somebody asks. 
 | | |
 |---|---|
 | `src/ui/` | The page's side. `client.ts` draws nothing, `kit.ts` is the only file that knows Palette, `chat.css` has what Palette doesn't, `element.ts` the chat |
-| `scripts/palette.mjs` | Brings Palette's tokens into the chat's shadow root. `package.json` says which commit of Palette, and nothing else does |
+| `scripts/palette.mjs` | Brings Palette's tokens into the chat's shadow root. `package.json` says which version of Palette, and nothing else does |
 | `src/words.ts` | How words are found in a text, for both sides |
 | `src/server/` | `chat.ts` is one chat, `desk.ts` the list, `control.ts` the main chat's tools |
 | `src/agents/`, `src/agent.ts` | The plugins, and the contract they are made with |
