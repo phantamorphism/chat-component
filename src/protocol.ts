@@ -57,9 +57,7 @@ export interface Message {
   alone?: boolean;
   /** It was edited: the ids of all its versions, the oldest first, with its own among them. Only one is on show, with what was said after it. */
   versions?: string[];
-  /** A result from another chat: the answer there that it comes from. */
-  of?: string;
-  /** That answer is no longer what the other chat shows, because something was edited there. */
+  /** A result from another chat, which no longer says this, because something was edited there. */
   gone?: boolean;
 }
 

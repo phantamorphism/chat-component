@@ -515,7 +515,7 @@ export class ChatBox extends HTMLElement {
       }
       case "context": return h("p", { class: "about", title: part.text.slice(0, 500) }, icon("page"), h("span", {}, part.label));
       case "file": return this.drawFile(part, at);
-      case "stands": { const names = [...part.done, ...part.chats.map((c) => c.name)]; return h("p", { class: "about", title: names.join("\n") }, icon("check"), h("span", {}, `Done in another version, and not undone: ${listed(names)}`)); }
+      case "stands": { const names = [...part.done, ...part.chats.map((c) => c.name)]; return h("p", { class: "about stands", title: names.join("\n") }, icon("check"), h("span", {}, `Done in another version, and not undone: ${listed(names)}`)); }
       case "chat": return h("button", { type: "button", class: "to-chat ui-button", disabled: this.lost(part.chat), onclick: () => this.enter(part.chat) }, icon("chat"), h("span", {}, part.name), this.lost(part.chat) ? h("small", {}, "Deleted") : icon("right"));
       case "question": {
         const open = message.state === "working" && part.answer === undefined, text = h("div", { class: "ui-prose" }), el = h("div", { class: `question ui-card${open ? " open" : ""}` }, text);

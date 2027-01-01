@@ -226,6 +226,26 @@ test("a search finds other versions too, and says so", async () => {
   assert.equal(page.text(page.messages[0]), "a zebra");
 });
 
+test("after a restart in the middle: what waited is still there, in its version, and an edit of it has it answered", async () => {
+  const page = await fresh("Restart");
+  await say(page, "one"); await change(page, page.messages[0], "two");
+  answers = () => ({ text: "word ".repeat(400), slow: 20 });
+  page.send("three"); await until("it writes", () => page.text().length > 20);
+  page.send("waits"); await until("it waits", () => page.messages.at(-1).state === "queued"); await sleep(800);
+  await it.halt(); await it.start(); list = await it.connect("");
+  const again = await it.connect(`/${page.id}`);
+  assert.deepEqual(again.messages.map((m) => m.state), ["done", "done", "done", "cut", "queued"]);
+  const waits = again.messages.at(-1);
+  answers = echo;
+  await again.turn(again.messages[0].versions[0]);
+  await say(again, "here");
+  assert.deepEqual(again.said(), ["person: one", "agent: You said: one", "person: here", "agent: You said: here"]);
+  await again.turn(waits.id);
+  assert.equal(again.messages.at(-1).state, "queued");
+  await change(again, waits, "waits no more");
+  assert.deepEqual(again.said().slice(-2), ["person: waits no more", "agent: You said: waits no more"]);
+});
+
 test("an answer that failed can be tried again after an edit, and the list shows how the chat stands", async () => {
   const page = await fresh("Failing");
   await say(page, "one");
