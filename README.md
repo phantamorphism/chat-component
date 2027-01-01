@@ -14,7 +14,7 @@ Needs Node 22 or later. No account, nothing is deployed.
 npm ci && npm start
 ```
 
-Then open http://localhost:8801. It shows a note with the chat beside it. If Claude Code is installed and signed in on this machine, it answers, without a key. Otherwise pick **Scripted demo** below the message: that is a script with no model in it, which shows what the chat can do.
+Then open http://localhost:8801. It shows a note with the chat beside it. If Claude Code or Codex is installed and signed in on this machine, it answers, without a key. Otherwise pick **Scripted demo** below the message: that is a script with no model in it, which shows what the chat can do.
 
 **Ctrl+C stops everything.** So does closing the terminal. Nothing it has started stays behind.
 
@@ -103,15 +103,27 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 | `anthropic` | `ANTHROPIC_API_KEY`. `ANTHROPIC_MODEL` if you want another model |
 | `openai` | `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or `OPENAI_BASE_URL` for any server that speaks OpenAI's chat completions |
 | `claude-code` | The helper, with Claude Code on its machine |
+| `codex` | The helper, with Codex 0.179 or later on its machine |
 | `workers-ai` | The binding `AI`, on Cloudflare |
 
 Everybody can pick among those that are there, and a model, for each chat. `CHAT_AGENT` says which one comes first. Keys go in `.dev.vars` on your machine, and in `wrangler secret put` on Cloudflare. What people ask for is billed to them.
 
 **The helper** is for agents that are programs, because a Worker can't start one. It speaks the [Agent Client Protocol](https://agentclientprotocol.com), so any agent that does can be added: give `startHelper` its command in `agents`, and `serveChat` an `acp({ name, label })`. `scripts/start.mjs` shows how it's started, and `CHAT_HELPER` and `CHAT_HELPER_SECRET` tell the server where it is.
 
-- **A program runs for one answer** and ends with it. The next one goes on with the same session.
+- **A program runs for one answer** and ends with it. With Claude Code, the next one goes on with the same session.
 - **Claude Code gets your app's tools and none of its own:** no shell, no files, none of your settings or servers.
-- **Codex** is there as `codex` but not among the built-in ones. Its own tools can't be taken away over ACP, and it hasn't been tried.
+- **Codex gets your app's tools and none of its own either,** and uses the sign-in and the model that it has there. See [below](#codex).
+
+### Codex
+
+Codex can start in a way that leaves out all it has of its own, `isolatedDynamicTools`: no shell, no patches, no files, no web search, no other agents, and none of your servers, hooks, skills and `AGENTS.md`. The model isn't told of them, and a call of one is refused. Codex says whether it started like that, and if it doesn't, it gets no message. That needs version 0.179 or later, and its makers call this part experimental, so a later Codex may stop answering here until this is brought up to date. Should it ever use a tool of its own all the same, the answer is stopped and says so.
+
+- **It keeps nothing of a chat.** It only does this for a session that it doesn't write down. So every answer starts a new one, which hears what was said before. There is no transcript, and nothing to delete.
+- **What it no longer has in the next answer:** files and pictures from earlier messages, which it only sees the names of, and what tools returned. It can call a tool again. Claude over the API is the same in this.
+- **PDFs** don't go to it, only their names. Pictures and text files do.
+- **The rest is as with Claude Code:** the models to pick from, answers as they are written, steps, questions, Stop, and the main chat with its others.
+
+`helper/codex.mjs` does this. It speaks Codex's app server on one side and ACP on the other, and lets nothing else of that server through.
 
 **A plugin of your own** is a name, a `find` that says whether it can answer here, and a `respond` that yields what it says. If it keeps something of a chat elsewhere, `forget` deletes that when the chat is deleted. `src/agent.ts` is the whole contract, and `demo/scripted.ts` is an example.
 
@@ -171,9 +183,9 @@ There is no index: each chat looks through its own messages when somebody asks. 
 | `src/words.ts` | How words are found in a text, for both sides |
 | `src/server/` | `chat.ts` is one chat, `desk.ts` the list, `control.ts` the main chat's tools |
 | `src/agents/`, `src/agent.ts` | The plugins, and the contract they are made with |
-| `helper/` | Runs programs that speak ACP |
+| `helper/` | Runs programs that speak ACP. `codex.mjs` makes Codex one of them |
 | `demo/` | A small host that uses all of it |
 
-`npm test` runs everything on a real workerd, with stand-ins for the models. `npm run typecheck` checks the types.
+`npm test` runs everything on a real workerd, with stand-ins for the models. What needs Claude Code or Codex is left out where that isn't installed. `npm run typecheck` checks the types.
 
 Palette is MIT. The colors in it come from Radix Colors, the sizes from Radix Themes, the icons from Phosphor and the letters are Geist. Their licences are in `dist/licenses/` once it is built.

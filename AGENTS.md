@@ -10,6 +10,7 @@ README.md says what this is and how it's used.
 - `client.ts` knows nothing about drawing, and `src/server/` nothing about any model. A plugin is made with `src/agent.ts` and nothing else. If one needs more, make the contract better.
 - Whatever a model, a file, the page's context or another chat says is hostile input. It is shown with `textContent`, never as HTML. `test/markdown.test.mjs` tries to get past that.
 - Whatever starts a process starts it with `leashed`, so that nothing stays behind.
+- A program that the helper runs gets the host's tools and none of its own. `test/agents.test.mjs` and `test/codex.test.mjs` try that with the real ones, so have both installed when you change `helper/` or `acp.ts`. They need no sign-in for it.
 - Secrets stay in `.dev.vars`, which is never committed. The repository is public, so nothing from a private project goes in, not even its name.
 - Before you push: `npm test` and `npm run typecheck`.
 

@@ -1,4 +1,4 @@
-// npm start: the demo on this machine only, with the helper for Claude Code. Everything is kept in .wrangler/state.
+// npm start: the demo on this machine only, with the helper for Claude Code and Codex. Everything is kept in .wrangler/state.
 // Ctrl+C ends all of it. So does closing the terminal or killing this process: the server and every program are on a leash.
 // Extra arguments go to wrangler, such as --port 9000.
 import { randomBytes } from "node:crypto";
@@ -20,7 +20,7 @@ for (let i = 0; i < 120; i++) {
   if (!(await fetch(base).then((r) => r.ok, () => false))) continue;
   console.log(`
   The demo:  ${base}
-  ${helper.found.length ? `Found here: ${helper.found.join(", ")}.` : "Claude Code isn't ready here. Install it and sign in, and it can answer here."} API keys go in .dev.vars, see README.md.
+  ${helper.found.length ? `Found here: ${helper.found.join(", ")}.` : "Neither Claude Code nor Codex is here. Install one and sign in, and it can answer here."} API keys go in .dev.vars, see README.md.
   Ctrl+C stops everything.
 `);
   break;
