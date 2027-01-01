@@ -99,8 +99,6 @@ export class ChatBox extends HTMLElement {
       // Up in an empty field takes what one has said last, as in other chats.
       if (e.key === "ArrowUp" && !this.words.value && !this.editing && !this.attached.length && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) { const last = this.at?.messages.findLast((m) => this.mine(m)); if (last) { e.preventDefault(); this.edit(last); } }
     });
-    // Escape ends the editing, and only the next one closes the chat.
-    this.form_.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.editing && !e.isComposing) { e.preventDefault(); e.stopPropagation(); this.unedit(); } });
     this.words.addEventListener("paste", (e) => { const files = [...e.clipboardData?.files ?? []]; if (files.length) { e.preventDefault(); this.attach(files); } });
     this.seek.addEventListener("input", () => this.look());
     this.seek.addEventListener("keydown", (e) => {
@@ -116,7 +114,11 @@ export class ChatBox extends HTMLElement {
     this.panel.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); this.panel.classList.add("drop"); } });
     this.panel.addEventListener("dragleave", (e) => { if (!this.panel.contains(e.relatedTarget as Node)) this.panel.classList.remove("drop"); });
     this.panel.addEventListener("drop", (e) => { e.preventDefault(); this.panel.classList.remove("drop"); this.attach([...e.dataTransfer?.files ?? []]); });
-    this.panel.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.form === "floating" && !e.defaultPrevented) { this.open = false; this.launcher.focus(); } });
+    // Escape ends the editing, wherever the keyboard is in here, and only the next one closes the chat.
+    this.panel.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      if (this.editing) { e.preventDefault(); e.stopPropagation(); this.unedit(); } else if (this.form === "floating") { this.open = false; this.launcher.focus(); }
+    });
     this.resizing();
   }
 
@@ -468,7 +470,7 @@ export class ChatBox extends HTMLElement {
     if (!kept) { kept = { el: h("article"), blocks: [], keys: [], state: "" }; kept.el.append(h("div", { class: "parts" })); this.shown.set(message.id, kept); }
     const { el, blocks, keys } = kept, parts = el.querySelector(".parts")!;
     const mine = this.mine(message) && !!message.seq && message.seq !== Infinity;
-    el.className = `ui-message ${from.kind} ${state}${message.alone ? " alone" : ""}${this.editing?.id === message.id ? " editing" : ""}${el.classList.contains("found") ? " found" : ""}`;
+    el.className = `ui-message ${from.kind} ${state}${message.alone ? " alone" : ""}${this.editing?.id === message.id ? " editing" : ""}${["found", "quiet"].map((c) => (el.classList.contains(c) ? ` ${c}` : "")).join("")}`; // these two are set elsewhere
     const groups = grouped(message.parts);
     while (blocks.length > groups.length) { blocks.pop()!.remove(); keys.pop(); }
     groups.forEach((group, i) => {

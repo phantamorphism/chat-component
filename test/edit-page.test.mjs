@@ -85,6 +85,32 @@ test("Escape ends the editing and brings back what was being written, and only t
   assert.ok(!p.box.open);
 });
 
+test("Escape does that wherever the keyboard is in the chat, also in a sidebar", async (t) => {
+  const p = await open(t, await make());
+  await p.say("hello");
+  for (const form of ["floating", "sidebar"]) {
+    p.box.form = form;
+    for (const at of [() => p.editButton("hello"), () => p.$(".log"), () => p.$(".head .title")]) {
+      p.editButton("hello").click(); await until("it's edited", () => p.note());
+      at().focus(); assert.equal(p.root.activeElement, at());
+      p.press("Escape");
+      await until("it isn't any more", () => p.note() === null);
+      assert.equal(p.field.value, ""); assert.equal(p.root.activeElement, p.field); assert.ok(p.box.open);
+    }
+  }
+});
+
+test("Edit only shows when one is at the message, however often that is drawn, and with versions it stays", async (t) => {
+  const p = await open(t, await make());
+  await p.say("hello"); await p.say("again");
+  const quiet = () => p.all(".log > .person").map((a) => a.classList.contains("quiet"));
+  assert.deepEqual(quiet(), [true, true]);
+  p.editButton("again").click(); await until("it's edited", () => p.note()); p.press("Escape"); await until("it isn't any more", () => p.note() === null);
+  assert.deepEqual(quiet(), [true, true]);
+  p.editButton("again").click(); p.type("once more"); p.press("Enter", p.field); await until("the new version", () => p.log().includes("once more (2 / 2)")); await p.rest();
+  assert.deepEqual(quiet(), [true, false]);
+});
+
 test("before one sends it, it says what stays done, and afterwards the message says so", async (t) => {
   const p = await open(t, await make());
   p.type('put "Book the band" in the note'); p.press("Enter", p.field);
