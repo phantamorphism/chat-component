@@ -1,7 +1,7 @@
 // The server side: hand it to a Worker, under any path. See README.md.
 import type { Agent, Tool } from "../agent";
 import type { Person } from "../protocol";
-import ui from "../ui.gen";
+import ui, { fonts } from "../ui.gen";
 import { ChatObject } from "./chat";
 import type { About, ChatEnv, Setup } from "./chat";
 import { DeskObject, MAIN } from "./desk";
@@ -57,6 +57,8 @@ export function serveChat(options: ServeOptions): Served {
       const [what, chat, file, ...more] = url.pathname.slice(path.length + 1).split("/");
       // The script is the same for everybody, and other pages load it before anybody has signed in.
       if (what === "chat.js" && !chat) return new Response(ui, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", "access-control-allow-origin": "*", "x-content-type-options": "nosniff" } });
+
+      if (what === "fonts.css" && !chat) return new Response(fonts, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=86400", "access-control-allow-origin": "*", "x-content-type-options": "nosniff" } });
 
       // Any page can open a WebSocket to any address, with the cookies for that address. The browser says which page it was.
       const origin = request.headers.get("origin"), theirs = origin !== null && origin !== url.origin;

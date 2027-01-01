@@ -86,7 +86,11 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 
 **As a sidebar** it stands beside your page if its parent is a flex box or a grid. Otherwise it lies over the page.
 
-**Colors and type** are CSS variables on `chat-box` or anything around it: `--chat-bg`, `--chat-side`, `--chat-ink`, `--chat-soft`, `--chat-line`, `--chat-accent`, `--chat-on-accent`, `--chat-mine`, `--chat-bad`, `--chat-wait`, `--chat-radius`, `--chat-font`, `--chat-mono`, `--chat-size`. `--chat-width` is how wide the sidebar starts, and `--chat-end` how far the floating chat is from the edge.
+**The look** is that of [Palette](https://github.com/phantamorphism/palette), which is in `chat.js`, so your page needs nothing for it.
+
+- **Another look:** set Palette's tokens on `chat-box` or anything around it, such as `--ui-accent` or `--ui-round`. Palette's `dist/llms.txt` lists them. If your page uses Palette itself, the chat takes over its look, and two copies on one page don't get in each other's way.
+- **Its letters,** Geist, have to come from the page: `<link rel="stylesheet" href="/chat/fonts.css">`. Without that line the system's letters stand in. A content policy has to allow `font-src data:` for it.
+- **Where it is:** `--chat-width` is how wide the sidebar starts, and `--chat-end` how far the floating chat is from the edge.
 
 **Whether somebody may use it:** `GET /chat/me` says who they are, or answers 401. Ask before you put the element in, if some people in your app get no chat.
 
@@ -161,7 +165,8 @@ There is no index: each chat looks through its own messages when somebody asks. 
 
 | | |
 |---|---|
-| `src/ui/` | The page's side. `client.ts` draws nothing, `kit.ts` has the few general pieces, `chat.css` the look, `element.ts` the chat |
+| `src/ui/` | The page's side. `client.ts` draws nothing, `kit.ts` is the only file that knows Palette, `chat.css` has what Palette doesn't, `element.ts` the chat |
+| `scripts/palette.mjs` | Brings Palette's tokens into the chat's shadow root. `package.json` says which commit of Palette, and nothing else does |
 | `src/words.ts` | How words are found in a text, for both sides |
 | `src/server/` | `chat.ts` is one chat, `desk.ts` the list, `control.ts` the main chat's tools |
 | `src/agents/`, `src/agent.ts` | The plugins, and the contract they are made with |
@@ -169,3 +174,5 @@ There is no index: each chat looks through its own messages when somebody asks. 
 | `demo/` | A small host that uses all of it |
 
 `npm test` runs everything on a real workerd, with stand-ins for the models. `npm run typecheck` checks the types.
+
+Palette is MIT. The colors in it come from Radix Colors, the sizes from Radix Themes, the icons from Phosphor and the letters are Geist. Their licences are in `dist/licenses/` once it is built.

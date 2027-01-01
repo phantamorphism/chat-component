@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { palette } from "../scripts/palette.mjs";
 
 const { window } = new JSDOM("<body></body>", { url: "https://host.example/page" });
 Object.assign(globalThis, { document: window.document, location: window.location });
-const { outputFiles: [{ text }] } = await build({ entryPoints: ["src/ui/markdown.ts"], bundle: true, format: "esm", write: false });
+const { outputFiles: [{ text }] } = await build({ entryPoints: ["src/ui/markdown.ts"], bundle: true, format: "esm", write: false, plugins: [palette] });
 const { show } = await import(`data:text/javascript;base64,${Buffer.from(text).toString("base64")}`);
 const drawn = (md) => { const el = document.createElement("div"); show(el, md); return el; };
 
