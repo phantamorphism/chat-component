@@ -40,7 +40,8 @@ export class ChatBox extends HTMLElement {
   private stuck = true;
   /** Opened just now, so the next drawing puts the cursor where one writes. */
   private wanting = false;
-  private frame = 0;
+  /** Takes back the drawing that is due. null: none is. */
+  private waiting: (() => void) | null = null;
   private ends: (() => void)[] = [];
   private unwatch: (() => void) | null = null;
 
@@ -133,7 +134,7 @@ export class ChatBox extends HTMLElement {
     this.client = new ChatClient({ url: src, pass: this.pass });
     this.client.onhost = (detail) => this.dispatchEvent(new CustomEvent<HostEvent>("chat-host", { detail, bubbles: true, composed: true }));
     this.client.ongone = (id) => { this.remember(`draft:${id}`, undefined); this.files.delete(id); this.hits = this.hits?.filter((hit) => hit.chat !== id) ?? null; };
-    this.ends = [() => clearTimeout(this.typing), this.client.watch(() => this.draw()), listen(document, "visibilitychange", () => this.seen()), () => { cancelAnimationFrame(this.frame); this.frame = 0; }];
+    this.ends = [() => clearTimeout(this.typing), this.client.watch(() => this.draw()), listen(document, "visibilitychange", () => this.seen()), () => { this.waiting?.(); this.waiting = null; }];
     const wide = new ResizeObserver(() => { const is = this.panel.clientWidth >= 600; if (is !== this.panel.classList.contains("wide")) { this.panel.classList.toggle("wide", is); this.draw(); } if (this.stuck) this.log.scrollTop = this.log.scrollHeight; });
     wide.observe(this.panel);
     this.ends.push(() => wide.disconnect());
@@ -176,7 +177,7 @@ export class ChatBox extends HTMLElement {
 
   // ---- Drawing. Everything is drawn from what the client knows, at most once a frame. ----
 
-  private draw(): void { this.frame ||= requestAnimationFrame(() => { this.frame = 0; if (this.client) this.drawNow(); }); }
+  private draw(): void { this.waiting ??= soon(() => { this.waiting = null; if (this.client) this.drawNow(); }); }
   private drawNow(): void {
     const { client, at, open, form } = this;
     if (!client || !at) return;
@@ -305,14 +306,15 @@ export class ChatBox extends HTMLElement {
     return [{ label: "Go on by itself", about: "When another chat is done, this one says what came of it and does the next step you asked for.", checked: !!acts.on, run: () => this.at?.act(!acts.on) }];
   }
   private rename(chat: ChatInfo): void {
-    if (chat.id !== this.now) this.enter(chat.id);
+    this.enter(chat.id); // also if it's on show already: the list may be in front of it
     const input = h("input", { value: chat.name, maxlength: LIMITS.name, "aria-label": "Name of the chat", class: "rename ui-input" });
     let over = false;
     const done = (keep: boolean) => { if (over) return; over = true; if (keep && input.value.trim()) this.client?.rename(chat.id, input.value); input.remove(); this.headKey = ""; this.draw(); };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") { e.stopPropagation(); done(false); } });
     input.addEventListener("blur", () => done(true));
-    // Once the header shows this chat, the field takes the place of its name.
-    requestAnimationFrame(() => requestAnimationFrame(() => { this.called.replaceWith(input); input.select(); input.focus(); }));
+    // The header has to show this chat first, because the field takes the place of its name.
+    this.drawNow();
+    this.called.replaceWith(input); input.select(); input.focus();
   }
 
   private headKey = "";
@@ -553,6 +555,12 @@ function grouped(parts: Part[]): Part[][] {
   const all: Part[][] = [];
   for (const part of parts) if (part.type === "step" && all.at(-1)?.[0]?.type === "step") all.at(-1)!.push(part); else all.push([part]);
   return all;
+}
+/** In the next frame, or a little later if none comes: browsers stop giving frames to a window that is covered by another one. Gives back what takes it back. */
+function soon(run: () => void): () => void {
+  const stop = () => { cancelAnimationFrame(frame); clearTimeout(timer); }, go = () => { stop(); run(); };
+  const frame = requestAnimationFrame(go), timer = setTimeout(go, 200);
+  return stop;
 }
 function listen(on: EventTarget, name: string, f: () => void): () => void { on.addEventListener(name, f); return () => on.removeEventListener(name, f); }
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
