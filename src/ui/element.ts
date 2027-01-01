@@ -6,8 +6,8 @@ import { has, wordsOf } from "../words";
 import css from "./chat.css";
 import { ChatClient } from "./client";
 import type { OpenChat } from "./client";
-import { confirm, fill, h, icon, iconButton, menu } from "./kit";
-import type { Item } from "./kit";
+import { confirm, dress, face, fill, h, icon, iconButton, menuAt, menuOn } from "./kit";
+import type { Item, Items } from "./kit";
 import { copy, show } from "./markdown";
 
 export type Form = "floating" | "sidebar" | "page";
@@ -18,9 +18,6 @@ export interface HostEvent { chat: string; name: string; detail: unknown }
 interface Attachment { key: string; name: string; size: number; info?: FileInfo; error?: string }
 const FORMS: Form[] = ["floating", "sidebar", "page"];
 const WIDTH = { min: 320, first: 640 };
-
-const sheet = new CSSStyleSheet();
-sheet.replaceSync(css);
 
 export class ChatBox extends HTMLElement {
   static observedAttributes = ["src", "form", "open", "chat", "theme", "heading"];
@@ -47,39 +44,45 @@ export class ChatBox extends HTMLElement {
   private ends: (() => void)[] = [];
   private unwatch: (() => void) | null = null;
 
-  private launcher = h("button", { type: "button", className: "launcher", onclick: () => { this.open = !this.open; } }, icon("chat"), h("span", { className: "count", hidden: true }));
-  private seek = h("input", { type: "search", placeholder: "Search", ariaLabel: "Search all chats", maxLength: LIMITS.find, autocomplete: "off" });
-  private entries = h("div", { className: "entries" });
-  private listTitle = h("h2");
-  private list = h("nav", { className: "list", ariaLabel: "Chats" },
-    h("header", {}, this.listTitle, h("span", { className: "gap" }), iconButton("plus", "New chat", () => this.create()), iconButton("close", "Back to the chat", () => { this.listing = false; this.draw(); }, "back")),
-    h("label", { className: "seek" }, icon("search"), this.seek), this.entries);
-  private head = h("header", { className: "head" });
-  private log = h("div", { className: "log", role: "log", tabIndex: 0, ariaLabel: "Messages" });
-  private doing = h("p", { className: "doing", hidden: true });
-  private resting = h("p", { className: "resting", hidden: true, textContent: "Something has come in. This chat goes on with it when you write." });
-  private latest = iconButton("down", "To the newest message", () => { this.stuck = true; this.log.scrollTo({ top: this.log.scrollHeight, behavior: "smooth" }); }, "latest");
-  private chips = h("div", { className: "chips", hidden: true });
-  private words = h("textarea", { rows: 1, ariaLabel: "Message", maxLength: LIMITS.text });
-  private picker = h("button", { type: "button", className: "quiet picker", ariaHasPopup: "menu", onclick: () => this.drawPicker() });
-  private go = iconButton("send", "Send", () => this.send(), "go");
-  private halt = iconButton("stop", "Stop", () => this.at?.stop(), "go halt");
+  private launcher = h("button", { type: "button", class: "launcher ui-button ui-main ui-only", onclick: () => { this.open = !this.open; } }, icon("chat"), h("span", { class: "count", hidden: true }));
+  private seek = h("input", { type: "search", class: "ui-input", placeholder: "Search", "aria-label": "Search all chats", maxlength: LIMITS.find, autocomplete: "off" });
+  private entries = h("div", { class: "entries" });
+  private listTitle = h("h2", { class: "ui-title" });
+  private list = h("nav", { class: "list", "aria-label": "Chats" },
+    h("header", { class: "ui-bar" }, this.listTitle, iconButton("plus", "New chat", () => this.create()), iconButton("close", "Back to the chat", () => { this.listing = false; this.draw(); }, "back")),
+    this.seek, this.entries);
+  private called = h("button", { type: "button", class: "title ui-button ui-plain" });
+  private settings = menuOn(this.called, () => { const now = this.client?.get(this.now); return !now ? [] : now.main ? this.setting() : this.acts(now); });
+  private head = h("header", { class: "head ui-bar" }, this.called); // its menu looks for it at once
+  private log = h("div", { class: "log", role: "log", tabindex: 0, "aria-label": "Messages" });
+  private doing = h("p", { class: "ui-working", hidden: true });
+  private resting = h("p", { class: "ui-soft", hidden: true }, "Something has come in. This chat goes on with it when you write.");
+  private latest = iconButton("end", "To the newest message", () => { this.stuck = true; this.log.scrollTo({ top: this.log.scrollHeight, behavior: "smooth" }); }, "latest");
+  private chips = h("div", { class: "chips", hidden: true });
+  private words = h("textarea", { rows: 1, "aria-label": "Message", maxlength: LIMITS.text });
+  private picker = h("button", { type: "button", class: "picker ui-button ui-plain" });
+  private choices = menuOn(this.picker, () => this.pickable(), { long: () => this.models().length > 12, opened: () => this.learn() });
+  private go = h("button", { type: "button", class: "ui-button ui-main ui-only", title: "Send", "aria-label": "Send", onclick: () => this.send() }, icon("send"));
+  private halt = h("button", { type: "button", class: "ui-button ui-main ui-only", title: "Stop", "aria-label": "Stop", onclick: () => this.at?.stop() }, icon("stop"));
   private input = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.attach([...this.input.files ?? []]); this.input.value = ""; } });
-  private form_ = h("form", { className: "write", onsubmit: (e: Event) => { e.preventDefault(); this.send(); } }, this.chips, this.words,
-    h("div", { className: "row" }, iconButton("clip", "Add files", () => this.input.click()), this.picker, h("span", { className: "gap" }), this.halt, this.go), this.input);
-  private offline = h("p", { className: "offline", role: "status", hidden: true, textContent: "No connection. What you write is sent when it's back." });
-  private talk = h("div", { className: "talk" }, this.head, h("div", { className: "scroll" }, this.log, this.latest), this.offline, this.form_);
-  private edge = h("div", { className: "edge", role: "separator", ariaOrientation: "vertical", ariaLabel: "Width of the chat", tabIndex: 0 });
-  private panel = h("section", { className: "panel", ariaLabel: "Chat" }, this.edge, this.list, this.talk);
+  private form_ = h("form", { class: "write", onsubmit: (e: Event) => { e.preventDefault(); this.send(); } }, this.chips, this.words,
+    h("div", { class: "tools" }, iconButton("attach", "Add files", () => this.input.click()), this.picker, this.choices.menu, h("span", { class: "ui-grow" }), this.halt, this.go), this.input);
+  private offline = h("p", { class: "offline ui-notice ui-is-wait", role: "status", hidden: true }, "No connection. What you write is sent when it's back.");
+  private talk = h("div", { class: "talk" }, this.head, this.settings.menu, h("div", { class: "scroll" }, this.log, this.latest), this.offline, this.form_);
+  private edge = h("div", { class: "edge", role: "separator", "aria-orientation": "vertical", "aria-label": "Width of the chat", tabindex: 0 });
+  private panel = h("section", { class: "panel", "aria-label": "Chat" }, this.edge, this.list, this.talk);
+  /** Around everything, so that Palette's tokens reach the menus and dialogs too. */
+  private whole = h("div", { class: "ui whole" }, this.panel, this.launcher);
 
   constructor() {
     super();
     const root = this.attachShadow({ mode: "open" });
-    root.adoptedStyleSheets = [sheet];
-    root.append(this.panel, this.launcher);
+    dress(root, css);
+    root.append(this.whole);
     this.log.addEventListener("scroll", () => {
       this.stuck = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 60;
       this.latest.classList.toggle("on", !this.stuck);
+      this.talk.classList.toggle("moved", this.log.scrollTop > 2);
       if (this.stuck) this.seen();
       if (this.log.scrollTop < 200) this.at?.older();
     }, { passive: true });
@@ -90,10 +93,10 @@ export class ChatBox extends HTMLElement {
     this.seek.addEventListener("input", () => this.look());
     this.seek.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.seek.value) { e.preventDefault(); this.seek.value = ""; this.look(); }
-      if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); this.entries.querySelector("button")?.focus(); }
+      if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); this.entries.querySelector<HTMLElement>(".entry")?.focus(); }
     });
     this.entries.addEventListener("keydown", (e) => {
-      const by = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...this.entries.querySelectorAll("button")], at = all.indexOf(this.shadowRoot!.activeElement as HTMLButtonElement);
+      const by = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...this.entries.querySelectorAll<HTMLElement>(".entry, summary")], at = all.indexOf(this.shadowRoot!.activeElement as HTMLElement);
       if (!by || at < 0) return;
       e.preventDefault();
       if (at + by < 0) this.seek.focus(); else all[at + by]?.focus();
@@ -130,8 +133,8 @@ export class ChatBox extends HTMLElement {
     this.client = new ChatClient({ url: src, pass: this.pass });
     this.client.onhost = (detail) => this.dispatchEvent(new CustomEvent<HostEvent>("chat-host", { detail, bubbles: true, composed: true }));
     this.client.ongone = (id) => { this.remember(`draft:${id}`, undefined); this.files.delete(id); this.hits = this.hits?.filter((hit) => hit.chat !== id) ?? null; };
-    this.ends = [() => clearTimeout(this.typing), this.client.watch(() => this.draw()), listen(document, "visibilitychange", () => this.seen()), () => cancelAnimationFrame(this.frame)];
-    const wide = new ResizeObserver(() => { this.panel.classList.toggle("wide", this.panel.clientWidth >= 600); if (this.stuck) this.log.scrollTop = this.log.scrollHeight; });
+    this.ends = [() => clearTimeout(this.typing), this.client.watch(() => this.draw()), listen(document, "visibilitychange", () => this.seen()), () => { cancelAnimationFrame(this.frame); this.frame = 0; }];
+    const wide = new ResizeObserver(() => { const is = this.panel.clientWidth >= 600; if (is !== this.panel.classList.contains("wide")) { this.panel.classList.toggle("wide", is); this.draw(); } if (this.stuck) this.log.scrollTop = this.log.scrollHeight; });
     wide.observe(this.panel);
     this.ends.push(() => wide.disconnect());
     this.enter(this.getAttribute("chat") ?? kept.chat ?? "main");
@@ -181,7 +184,7 @@ export class ChatBox extends HTMLElement {
     this.launcher.hidden = form === "page" || (form === "sidebar" && open);
     this.launcher.setAttribute("aria-label", count ? `Chat, ${count} with something new` : "Chat");
     this.launcher.setAttribute("aria-expanded", String(open));
-    this.launcher.firstElementChild!.replaceWith(icon(open ? "chevron" : "chat"));
+    this.launcher.firstElementChild!.replaceWith(icon(open ? "down" : "chat"));
     const badge = this.launcher.querySelector<HTMLElement>(".count")!;
     badge.hidden = open || !count; badge.textContent = String(count);
     this.panel.inert = !open;
@@ -214,8 +217,8 @@ export class ChatBox extends HTMLElement {
       const others = chats.filter((c) => !c.main && !c.archived), away = chats.filter((c) => c.archived), folded = !this.entries.querySelector("details")?.open;
       const main = chats.find((c) => c.main);
       fill(this.entries, main && this.entry(main),
-        others.length ? h("ul", {}, ...others.map((c) => h("li", {}, this.entry(c)))) : h("p", { className: "none", textContent: "Chats you start, and those that Main starts for you, are listed here." }),
-        away.length ? h("details", { open: !folded }, h("summary", { textContent: `Archived (${away.length})` }), h("ul", {}, ...away.map((c) => h("li", {}, this.entry(c))))) : null);
+        others.length ? h("ul", { class: "ui-list" }, ...others.map((c) => h("li", {}, this.entry(c)))) : h("p", { class: "none" }, "Chats you start, and those that Main starts for you, are listed here."),
+        away.length ? h("details", { class: "ui-group", open: !folded }, h("summary", { class: "ui-item" }, h("span", { class: "ui-item-text" }, "Archived"), h("small", {}, String(away.length))), h("ul", { class: "ui-list" }, ...away.map((c) => h("li", {}, this.entry(c))))) : null);
     }
     if (focused) this.entries.querySelector<HTMLElement>(focused)?.focus();
   }
@@ -240,16 +243,16 @@ export class ChatBox extends HTMLElement {
   private drawFound(query: string): void {
     const { hits, client } = this, words = wordsOf(query), names = client!.chats.filter((c) => has(c.name, words));
     const says = this.missed || (!hits ? "Looking" : !hits.length && !names.length ? `Nothing with “${query}” in any chat.` : hits.length && this.more ? "There is more. Another word narrows it down." : "");
-    fill(this.entries, 
-      names.length ? h("ul", { className: "names" }, ...names.map((c) => h("li", {}, this.entry(c)))) : null,
-      hits?.length ? h("ul", { ariaLabel: "Messages" }, ...hits.map((hit) => h("li", {}, this.hit(hit)))) : null,
-      says ? h("p", { className: "none", role: "status", textContent: says }) : null);
+    fill(this.entries,
+      names.length ? h("ul", { class: "names ui-list" }, ...names.map((c) => h("li", {}, this.entry(c)))) : null,
+      hits?.length ? h("ul", { class: "ui-list", "aria-label": "Messages" }, ...hits.map((hit) => h("li", {}, this.hit(hit)))) : null,
+      says ? h("p", { class: "none", role: "status" }, says) : null);
   }
   private hit(hit: Hit): HTMLElement {
     const chat = this.client!.get(hit.chat), who = hit.from.kind === "person" ? "" : `${hit.from.name}: `;
-    const button = h("button", { type: "button", className: "entry hit", onclick: () => { this.enter(hit.chat); this.listing = false; this.stuck = false; this.target = hit; this.draw(); } },
-      h("b", { textContent: `${chat?.name ?? ""}${chat?.archived ? " (archived)" : ""}` }), h("time", { textContent: ago(hit.at) }),
-      h("small", {}, who, ...hit.text.map((t, i) => (i % 2 ? h("mark", { textContent: t }) : t))));
+    const button = h("button", { type: "button", class: "entry hit ui-item", onclick: () => { this.enter(hit.chat); this.listing = false; this.stuck = false; this.target = hit; this.draw(); } },
+      h("span", { class: "ui-item-text" }, `${chat?.name ?? ""}${chat?.archived ? " (archived)" : ""}`), h("small", {}, ago(hit.at)),
+      h("span", { class: "said" }, who, ...hit.text.map((t, i) => (i % 2 ? h("mark", {}, t) : t))));
     button.dataset.hit = hit.message;
     return button;
   }
@@ -270,13 +273,15 @@ export class ChatBox extends HTMLElement {
   private entry(chat: ChatInfo): HTMLElement {
     const fresh = chat.seq > chat.read && chat.state !== "working" && chat.id !== this.now;
     const says = { idle: "", working: "Working", waiting: "Waiting for you", failed: "Didn't work" }[chat.state];
-    const button = h("button", { type: "button", className: `entry ${chat.state}${fresh ? " fresh" : ""}${chat.main ? " main" : ""}`, onclick: () => { this.enter(chat.id); this.listing = false; } },
-      h("i", { title: says }), h("span", { className: "what" }, h("b", { textContent: chat.name }), h("small", { textContent: says || chat.last || "Nothing said yet" })), h("time", { textContent: chat.seq ? ago(chat.at) : "" }));
+    // Ink for something new, and the agent's color while one is at work.
+    const mark = chat.state === "working" ? h("i", { class: "ui-working" }) : says || fresh ? h("i", { class: `ui-dot ${{ waiting: "ui-is-wait", failed: "ui-is-bad", idle: "unread" }[chat.state]}` }) : null;
+    const button = h("button", { type: "button", class: `entry ui-item ${chat.state}${fresh ? " fresh" : ""}${chat.main ? " main" : ""}`, title: says || null, onclick: () => { this.enter(chat.id); this.listing = false; } },
+      h("span", { class: "ui-item-text" }, chat.name, h("small", {}, says || chat.last || "Nothing said yet")), h("span", { class: "when" }, h("small", {}, chat.seq ? ago(chat.at) : ""), mark));
     button.dataset.chat = chat.id;
     if (chat.id === this.now) button.setAttribute("aria-current", "true");
     if (!chat.main) button.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      const open = () => { menu(button, this.acts(chat)); };
+      const open = () => { if (button.isConnected) menuAt(button, this.acts(chat)); };
       // On a Mac and on Linux this comes while the button of the mouse is still down, and letting go would close the menu.
       if (e.buttons) addEventListener("pointerup", () => setTimeout(open), { once: true }); else open();
     });
@@ -288,7 +293,7 @@ export class ChatBox extends HTMLElement {
   }
   private async discard(chat: ChatInfo): Promise<void> {
     let text = `${chat.state === "working" || chat.state === "waiting" ? "It's in the middle of something, which stops. " : ""}Its messages and files will be gone for good. What it has already told Main stays there.`;
-    while (await confirm(this.shadowRoot!, { title: `Delete “${chat.name}”?`, text, yes: "Delete" })) {
+    while (await confirm(this.whole, { title: `Delete “${chat.name}”?`, text, yes: "Delete" })) {
       if (!this.client || !this.client.get(chat.id)) return;
       if (this.client.delete(chat.id)) { if (chat.id === this.now) { this.enter("main"); this.words.focus(); } return; }
       text = "There is no connection, so it wasn't deleted. Try again when it's back.";
@@ -301,28 +306,30 @@ export class ChatBox extends HTMLElement {
   }
   private rename(chat: ChatInfo): void {
     if (chat.id !== this.now) this.enter(chat.id);
-    const input = h("input", { value: chat.name, maxLength: LIMITS.name, ariaLabel: "Name of the chat", className: "rename" });
+    const input = h("input", { value: chat.name, maxlength: LIMITS.name, "aria-label": "Name of the chat", class: "rename ui-input" });
     let over = false;
     const done = (keep: boolean) => { if (over) return; over = true; if (keep && input.value.trim()) this.client?.rename(chat.id, input.value); input.remove(); this.headKey = ""; this.draw(); };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") { e.stopPropagation(); done(false); } });
     input.addEventListener("blur", () => done(true));
     // Once the header shows this chat, the field takes the place of its name.
-    requestAnimationFrame(() => requestAnimationFrame(() => { this.head.querySelector(".title")?.replaceWith(input); input.select(); input.focus(); }));
+    requestAnimationFrame(() => requestAnimationFrame(() => { this.called.replaceWith(input); input.select(); input.focus(); }));
   }
 
   private headKey = "";
   private drawHead(): void {
     const chat = this.client!.get(this.now), { form } = this, count = this.client!.chats.filter((c) => !c.archived && c.id !== this.now && c.seq > c.read && c.state !== "working").length;
     const { acts, gone } = this.at!, sets = !!chat?.main && acts.on !== null;
-    const key = JSON.stringify([chat?.name, chat?.main, chat?.archived, form, count, this.listing, sets, gone]);
+    const wide = this.panel.classList.contains("wide"), key = JSON.stringify([chat?.name, chat?.main, chat?.archived, form, count, this.listing, sets, gone, wide]);
     if (key === this.headKey || this.head.querySelector("input")) return;
     this.headKey = key;
-    const all = iconButton("list", count ? `All chats, ${count} with something new` : "All chats", () => { this.listing = !this.listing; this.draw(); }, `all${count ? " fresh" : ""}`);
-    const title: HTMLButtonElement = h("button", { type: "button", className: "title quiet", ariaHasPopup: "menu", disabled: !chat || (chat.main && !sets), onclick: () => { const now = this.client?.get(this.now); if (now) menu(title, now.main ? this.setting() : this.acts(now)); } }, h("span", { textContent: gone ? "Deleted" : chat?.name ?? "" }), chat && (!chat.main || sets) && icon("chevron"));
-    this.head.replaceChildren(...[all, title, h("span", { className: "gap" }),
+    // Where there is room for the list this folds it, and else it goes back to it.
+    const all = iconButton(wide ? "side" : "left", count ? `All chats, ${count} with something new` : "All chats", () => { this.listing = !this.listing; this.draw(); }, `all${count ? " fresh" : ""}`);
+    this.called.disabled = !chat || (chat.main && !sets);
+    fill(this.called, h("span", {}, gone ? "Deleted" : chat?.name ?? ""), chat && (!chat.main || sets) && icon("down"));
+    fill(this.head, all, this.called, h("span", { class: "ui-grow" }),
       iconButton("plus", "New chat", () => this.create(), "new"),
-      form !== "page" && iconButton(form === "floating" ? "side" : "float", form === "floating" ? "Show as a sidebar" : "Show as a floating window", () => { this.form = form === "floating" ? "sidebar" : "floating"; }),
-      form !== "page" && iconButton("close", "Close", () => { this.open = false; this.launcher.focus(); })].filter((e): e is HTMLElement => !!e));
+      form !== "page" && iconButton(form === "floating" ? "beside" : "float", form === "floating" ? "Show as a sidebar" : "Show as a floating window", () => { this.form = form === "floating" ? "sidebar" : "floating"; }),
+      form !== "page" && iconButton("close", "Close", () => { this.open = false; this.launcher.focus(); }));
   }
 
   private drawLog(): void {
@@ -346,21 +353,21 @@ export class ChatBox extends HTMLElement {
     this.reach(at);
   }
   private empty(at: OpenChat): HTMLElement {
-    if (at.gone) return h("div", { className: "empty" }, h("h3", { textContent: "This chat was deleted" }), h("p", { textContent: this.words.value ? "What you were writing is still below, so you can copy it." : "Somebody deleted it while it was open here." }),
-      h("div", { className: "options" }, h("button", { type: "button", textContent: "Go to Main", onclick: () => this.enter("main") })));
-    if (at.needs.length) return h("div", { className: "empty" }, h("h3", { textContent: "Nobody can answer here yet" }), h("ul", {}, ...at.needs.map((n) => h("li", { textContent: n }))));
+    const says = (title: string, ...more: (Node | false | undefined)[]) => h("div", { class: "empty ui-empty" }, h("h3", { class: "ui-title" }, title), ...more), press = (label: string, onclick: () => void) => h("button", { type: "button", class: "ui-button", onclick }, label);
+    if (at.gone) return says("This chat was deleted", h("p", {}, this.words.value ? "What you were writing is still below, so you can copy it." : "Somebody deleted it while it was open here."), h("div", { class: "ui-row" }, press("Go to Main", () => this.enter("main"))));
+    if (at.needs.length) return says("Nobody can answer here yet", ...at.needs.map((n) => h("p", {}, n)));
     const main = this.client!.get(this.now)?.main;
-    return h("div", { className: "empty" }, h("h3", { textContent: main ? "What should happen?" : "A chat of its own" }),
-      h("p", { textContent: main ? "This chat can start others and keep an eye on them. Ask for something, or for several things at once." : "It knows only what is said in it." }),
-      main && this.suggestions.length > 0 && h("div", { className: "options" }, ...this.suggestions.map((s) => { const { label, text = label } = typeof s === "string" ? { label: s } : s; return h("button", { type: "button", textContent: label, onclick: () => { at.send(text, [], this.given()); this.stuck = true; } }); })));
+    return says(main ? "What should happen?" : "A chat of its own",
+      h("p", {}, main ? "This chat can start others and keep an eye on them. Ask for something, or for several things at once." : "It knows only what is said in it."),
+      main && this.suggestions.length > 0 && h("div", { class: "ui-row" }, ...this.suggestions.map((s) => { const { label, text = label } = typeof s === "string" ? { label: s } : s; return press(label, () => { at.send(text, [], this.given()); this.stuck = true; }); })));
   }
 
   private drawMessage(message: Message, at: OpenChat, last: boolean): HTMLElement {
     const { from, state } = message;
     let kept = this.shown.get(message.id);
-    if (!kept) { kept = { el: h("article"), blocks: [], keys: [], state: "" }; kept.el.append(h("div", { className: "parts" })); this.shown.set(message.id, kept); }
-    const { el, blocks, keys } = kept, parts = el.firstElementChild!;
-    el.className = `${from.kind} ${state}${message.alone ? " alone" : ""}${el.classList.contains("found") ? " found" : ""}`;
+    if (!kept) { kept = { el: h("article"), blocks: [], keys: [], state: "" }; kept.el.append(h("div", { class: "parts" })); this.shown.set(message.id, kept); }
+    const { el, blocks, keys } = kept, parts = el.querySelector(".parts")!;
+    el.className = `ui-message ${from.kind} ${state}${message.alone ? " alone" : ""}${el.classList.contains("found") ? " found" : ""}`;
     const groups = grouped(message.parts);
     while (blocks.length > groups.length) { blocks.pop()!.remove(); keys.pop(); }
     groups.forEach((group, i) => {
@@ -371,18 +378,20 @@ export class ChatBox extends HTMLElement {
       if (blocks[i]) blocks[i]!.replaceWith(block); else parts.append(block);
       blocks[i] = block; keys[i] = key;
     });
+    el.setAttribute("aria-busy", String(state === "working")); // so that a screen reader waits for all of it
     const foot = JSON.stringify([state, message.error, last, from.name, at.agents.length]);
     if (kept.state !== foot) {
       kept.state = foot;
-      while (el.childElementCount > 1) el.lastChild!.remove();
-      if (from.kind === "chat") el.prepend(parts), el.insertBefore(h("p", { className: "who", textContent: `From ${from.name}` }), null);
-      if (message.alone) el.append(h("p", { className: "who", textContent: "On its own, after another chat was done" }));
+      for (const old of [...el.children]) if (old !== parts) old.remove();
+      const time = new Date(message.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+      if (from.kind === "chat") parts.before(h("header", {}, icon("chat"), `From ${from.name}`, h("small", {}, time)));
+      if (from.kind === "agent" && from.name) parts.before(h("header", {}, face(from.name), from.name, h("small", { title: message.alone ? "It went on by itself, after another chat was done" : null }, message.alone ? `${time}, on its own` : time)));
       const says = { queued: at.busy ? "Goes along with the next answer" : "", stopped: "Stopped", cut: "The server went away in the middle of this.", failed: message.error ?? (from.kind === "chat" ? "" : "It didn't work."), done: "", working: "" }[state];
       const text = message.parts.flatMap((p) => (p.type === "text" ? p.text : [])).join("\n\n").trim();
       if (says || (from.kind === "agent" && state === "done" && text)) {
-        const copying = h("button", { type: "button", className: "quiet", title: "Copy as Markdown", onclick: () => void copy(text, copying) }, icon("copy"), "Copy");
-        el.append(h("footer", {}, says && h("span", { className: state === "failed" || state === "cut" ? "bad" : "", textContent: says }),
-          from.kind === "agent" && last && ["failed", "stopped", "cut"].includes(state) && h("button", { type: "button", className: "quiet", onclick: () => { this.stuck = true; at.retry(); } }, icon("again"), "Try again"),
+        const copying = h("button", { type: "button", class: "ui-button ui-plain", title: "Copy as Markdown", onclick: () => void copy(text, copying) }, icon("copy"), "Copy");
+        el.append(h("footer", {}, says && h("span", { class: state === "failed" || state === "cut" ? "ui-bad" : null }, says),
+          from.kind === "agent" && last && ["failed", "stopped", "cut"].includes(state) && h("button", { type: "button", class: "ui-button ui-plain", onclick: () => { this.stuck = true; at.retry(); } }, icon("refresh"), "Try again"),
           from.kind === "agent" && state === "done" && text && copying));
       }
     }
@@ -395,42 +404,41 @@ export class ChatBox extends HTMLElement {
     const part = group[0]!;
     switch (part.type) {
       case "text": {
-        if (message.from.kind === "person") return h("div", { className: "words", textContent: part.text });
-        const el = h("div", { className: "words md" });
+        if (message.from.kind === "person") return h("div", { class: "words ui-message ui-mine" }, h("p", {}, part.text));
+        const el = h("div", { class: "words ui-prose" });
         show(el, part.text);
         return el;
       }
-      case "context": return h("p", { className: "about", title: part.text.slice(0, 500) }, icon("file"), h("span", { textContent: part.label }));
+      case "context": return h("p", { class: "about", title: part.text.slice(0, 500) }, icon("page"), h("span", {}, part.label));
       case "file": return this.drawFile(part, at);
-      case "chat": return this.lost(part.chat) ? h("p", { className: "to-chat lost" }, icon("chat"), h("span", { textContent: part.name }), h("small", { textContent: "Deleted" })) : h("button", { type: "button", className: "to-chat", onclick: () => this.enter(part.chat) }, icon("chat"), h("span", { textContent: part.name }), icon("chevron"));
+      case "chat": return h("button", { type: "button", class: "to-chat ui-button", disabled: this.lost(part.chat), onclick: () => this.enter(part.chat) }, icon("chat"), h("span", {}, part.name), this.lost(part.chat) ? h("small", {}, "Deleted") : icon("right"));
       case "question": {
-        const open = message.state === "working" && part.answer === undefined, el = h("div", { className: `question${open ? " open" : ""}` }), text = h("div", { className: "md" });
+        const open = message.state === "working" && part.answer === undefined, text = h("div", { class: "ui-prose" }), el = h("div", { class: `question ui-card${open ? " open" : ""}` }, text);
         show(text, part.text);
-        el.append(text);
-        if (part.answer !== undefined) el.append(h("p", { className: "answer" }, icon("check"), h("span", { textContent: part.answer })));
-        else if (!open) el.append(h("p", { className: "answer", textContent: "Not answered" }));
+        if (part.answer !== undefined) el.append(h("p", { class: "answer" }, icon("check"), h("span", {}, part.answer)));
+        else if (!open) el.append(h("p", { class: "answer" }, "Not answered"));
         else {
-          if (part.options.length) el.append(h("div", { className: "options" }, ...part.options.map((o) => h("button", { type: "button", textContent: o, onclick: () => at.answer(part.id, o) }))));
-          if (part.free) { const own = h("input", { placeholder: "Your answer", ariaLabel: "Your answer" }); el.append(h("form", { onsubmit: (e: Event) => { e.preventDefault(); if (own.value.trim()) at.answer(part.id, own.value); } }, own, h("button", { textContent: "Answer" }))); }
+          if (part.options.length) el.append(h("div", { class: "ui-row" }, ...part.options.map((o) => h("button", { type: "button", class: "ui-button", onclick: () => at.answer(part.id, o) }, o))));
+          if (part.free) { const own = h("input", { class: "ui-input", placeholder: "Your answer", "aria-label": "Your answer" }); el.append(h("form", { onsubmit: (e: Event) => { e.preventDefault(); if (own.value.trim()) at.answer(part.id, own.value); } }, own, h("button", { class: "ui-button" }, "Answer"))); }
         }
         return el;
       }
       case "step": {
         const steps = group as Extract<Part, { type: "step" }>[], going = steps.some((s) => s.state === "running"), wrong = steps.filter((s) => s.state === "failed").length;
         const about = steps.length === 1 ? steps[0]!.title : `${steps.at(-1)!.title}, and ${steps.length - 1} more`;
-        return h("details", { className: `steps${going ? " going" : ""}`, open: (before as HTMLDetailsElement | undefined)?.open ?? false }, h("summary", {}, icon("chevron"), h("span", { textContent: about }), wrong > 0 && h("em", { textContent: wrong === 1 ? "1 didn't work" : `${wrong} didn't work` })),
-          h("ol", {}, ...steps.map((s) => h("li", { className: s.state }, s.state === "failed" ? icon("cross") : s.state === "done" ? icon("check") : h("i"), h("div", {}, h("b", { textContent: s.title }), s.detail && h("pre", { textContent: s.detail }))))));
+        return h("details", { class: "steps ui-group", open: (before as HTMLDetailsElement | undefined)?.open ?? false }, h("summary", { class: "ui-item" }, going && h("i", { class: "ui-working" }), h("span", { class: "ui-item-text" }, about), wrong > 0 && h("small", { class: "ui-bad" }, wrong === 1 ? "1 didn't work" : `${wrong} didn't work`)),
+          h("ol", {}, ...steps.map((s) => h("li", { class: s.state }, s.state === "failed" ? icon("close") : s.state === "done" ? icon("check") : h("i", { class: "ui-working" }), h("div", {}, s.title, s.detail && h("pre", {}, s.detail))))));
       }
     }
   }
   private drawFile(file: FileInfo, at: OpenChat): HTMLElement {
-    const el = h("button", { type: "button", className: "file", title: `Save ${file.name}`, onclick: async () => {
+    const el = h("button", { type: "button", class: "file ui-card", title: `Save ${file.name}`, onclick: async () => {
       const blob = await at.download(file.id).catch(() => null);
-      if (!blob) { el.classList.add("bad"); return; }
+      if (!blob) { el.classList.add("ui-bad"); return; }
       const url = URL.createObjectURL(blob);
       h("a", { href: url, download: file.name }).click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    } }, icon("file"), h("span", {}, h("b", { textContent: file.name }), h("small", { textContent: size(file.size) })));
+    } }, icon("page"), h("span", {}, file.name, h("small", {}, size(file.size))));
     if (/^image\/(png|jpeg|gif|webp)$/.test(file.mime)) at.download(file.id).then((blob) => {
       const url = URL.createObjectURL(blob);
       el.classList.add("picture");
@@ -471,9 +479,9 @@ export class ChatBox extends HTMLElement {
     const about = this.given(), { attached } = this, key = JSON.stringify([about?.label, attached]);
     if (key === this.chipKey) return;
     this.chipKey = key;
-    const chip = (name: string, gone: () => void, className = "", more = "") => h("span", { className: `chip ${className}`, title: more }, h("span", { textContent: name }), more && h("small", { textContent: more }), iconButton("close", `Leave out ${name}`, () => { gone(); this.chipKey = ""; this.drawChips(); this.drawWrite(); }));
+    const chip = (name: string, gone: () => void, className = "", more = "") => h("span", { class: `chip ui-chip ui-bare ${className}`, title: more || null }, h("span", {}, name), more && h("small", {}, more), iconButton("close", `Leave out ${name}`, () => { gone(); this.chipKey = ""; this.drawChips(); this.drawWrite(); }));
     this.chips.replaceChildren(...(about ? [chip(about.label, () => { this.left = about.label; }, "about")] : []),
-      ...attached.map((a) => chip(a.name, () => { attached.splice(attached.indexOf(a), 1); }, a.error ? "bad" : a.info ? "" : "going", a.error ?? (a.info ? size(a.size) : "Uploading"))));
+      ...attached.map((a) => chip(a.name, () => { attached.splice(attached.indexOf(a), 1); }, a.error ? "wrong" : a.info ? "" : "going", a.error ?? (a.info ? size(a.size) : "Uploading"))));
     this.chips.hidden = !this.chips.childElementCount;
   }
   private drawWrite(): void {
@@ -487,7 +495,7 @@ export class ChatBox extends HTMLElement {
     this.go.disabled = !some || going || at.gone;
     const model = at.agent && at.pick.agent === at.agent.name && at.pick.model;
     const label = at.agent ? `${at.agent.label}${model ? ` · ${at.models.get(at.agent.name)?.models.find((m) => m.id === model)?.name ?? model}` : ""}` : "";
-    if (this.picker.dataset.label !== label) { this.picker.dataset.label = label; this.picker.replaceChildren(h("span", { textContent: label }), icon("chevron")); }
+    if (this.picker.dataset.label !== label) { this.picker.dataset.label = label; fill(this.picker, h("span", {}, label), icon("down")); }
     this.picker.hidden = !label;
   }
   private send(): void {
@@ -497,21 +505,23 @@ export class ChatBox extends HTMLElement {
     this.words.value = ""; this.attached.length = 0; this.chipKey = ""; this.stuck = true;
     this.keepDraft(); this.draw();
   }
-  private drawPicker(): void {
+  private models(): { id: string; name: string; about?: string }[] { const { at } = this; return (at?.agent && at.models.get(at.agent.name)?.models) ?? []; }
+  /** Who can answer, and with which model. */
+  private pickable(): Items {
     const at = this.at!, { agent } = at;
-    if (!agent) return;
-    const items = (): (Item | string)[] => {
-      const known = at.models.get(agent.name), own = at.pick.agent === agent.name ? at.pick.model : null;
-      return [
-        ...(at.agents.length > 1 ? ["Who answers", ...at.agents.map((a) => ({ label: a.label, checked: a.name === agent.name, run: () => at.choose({ agent: a.name, model: null }) }))] : []),
-        "Model", ...(known?.models.some((m) => m.id === "default") ? [] : [{ label: "Its own choice", checked: !own, run: () => at.choose({ agent: agent.name, model: null }) }]),
-        ...(known ? known.problem ? [known.problem] : known.models.map((m) => ({ label: m.name, about: m.about, checked: m.id === (own ?? "default"), run: () => at.choose({ agent: agent.name, model: m.id }) })) : ["Looking for models"])];
-    };
-    const open = () => menu(this.picker, items(), { up: true, filter: (at.models.get(agent.name)?.models.length ?? 0) > 12 });
-    let pop = open();
-    if (at.models.has(agent.name)) return;
-    at.askModels(agent.name);
-    const stop = at.watch(() => { if (!pop.isConnected) return stop(); if (!at.models.has(agent.name)) return; stop(); pop.remove(); pop = open(); });
+    if (!agent) return [];
+    const known = at.models.get(agent.name), own = at.pick.agent === agent.name ? at.pick.model : null;
+    return [
+      ...(at.agents.length > 1 ? ["Who answers", ...at.agents.map((a) => ({ label: a.label, checked: a.name === agent.name, run: () => at.choose({ agent: a.name, model: null }) }))] : []),
+      "Model", ...(known?.models.some((m) => m.id === "default") ? [] : [{ label: "Its own choice", checked: !own, run: () => at.choose({ agent: agent.name, model: null }) }]),
+      ...(known ? known.problem ? [known.problem] : known.models.map((m) => ({ label: m.name, about: m.about, checked: m.id === (own ?? "default"), run: () => at.choose({ agent: agent.name, model: m.id }) })) : ["Looking for models"])];
+  }
+  /** Asks which models there are, and shows them in the open menu when that is known. */
+  private learn(): void {
+    const at = this.at!, name = at.agent?.name;
+    if (!name || at.models.has(name)) return;
+    at.askModels(name);
+    const stop = at.watch(() => { if (!this.choices.menu.open) return stop(); if (at.models.has(name)) { stop(); this.choices.again(); } });
   }
 
   // ---- Keeping, in this browser ----

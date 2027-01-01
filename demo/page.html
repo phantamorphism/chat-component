@@ -4,15 +4,17 @@
 <meta name="viewport" content="width=device-width">
 <title>Launch note</title>
 <script type="module" src="/chat/chat.js"></script>
+<link rel="stylesheet" href="/chat/fonts.css">
 <style>
-  :root { color-scheme: light dark; --paper: light-dark(#fbfaf7, #1b1c1e); --ink: light-dark(#23241f, #e8e6e0); --soft: light-dark(#77766d, #9b998f); }
+  /* The page is a stranger to the chat and has no Palette. Only the letters are the chat's, from the line above. */
+  :root { color-scheme: light dark; --paper: light-dark(#ffffff, #1c1c1a); --ink: light-dark(#21201c, #eeeeec); --soft: light-dark(#5f5f5a, #b5b3ad); }
   * { box-sizing: border-box; }
   /* The chat is a child of a flex box, so as a sidebar it stands beside the note and doesn't cover it. */
-  body { margin: 0; height: 100dvh; display: flex; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+  body { margin: 0; height: 100dvh; display: flex; background: var(--paper); color: var(--ink); font: 13px/1.5 "Geist", system-ui, sans-serif; }
   main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 28px clamp(20px, 6vw, 84px) 0; }
-  main header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; color: var(--soft); font-size: 14px; }
-  h1 { font-size: 14px; font-weight: 600; margin: 0; }
-  textarea { flex: 1; width: 100%; max-width: 68ch; margin-top: 22px; border: 0; outline: 0; resize: none; background: none; color: inherit; font: 19px/1.65 Georgia, "Times New Roman", serif; }
+  main header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; color: var(--soft); }
+  h1 { font: inherit; font-weight: 500; margin: 0; }
+  textarea { flex: 1; width: 100%; max-width: 68ch; margin-top: 22px; border: 0; outline: 0; resize: none; background: none; color: inherit; font: 16.5px/1.65 "Geist", system-ui, sans-serif; }
   .changed { animation: changed 1.6s; } @keyframes changed { from { background: light-dark(#fdf0b8, #4d431a); } }
 </style>
 <main>
