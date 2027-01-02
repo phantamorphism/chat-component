@@ -8,7 +8,10 @@ import type { ChatEnv } from "./chat";
 
 export const MAIN = "main";
 type Row = { id: string; name: string; state: string; at: number; last: string; seq: number; read: number; archived: number };
-export type Standing = Partial<Pick<ChatInfo, "state" | "at" | "last" | "seq">>;
+/** `line`: the numbers of all messages on show, from a chat in which something was edited. */
+export type Standing = Partial<Pick<ChatInfo, "state" | "at" | "last" | "seq">> & { line?: number[] };
+/** How far somebody has read a chat. `seq`: the last message they have seen of what is on show. `had`: how far it was read when they first came here, whatever was on show. `ends`: as far as they got in versions that aren't on show. */
+type Read = { person: string; seq: number; had: number; ends: string };
 
 /** How many messages a search shows, and how many chats it looks through at once. */
 const FOUND = 50, AT_ONCE = 12;
@@ -22,6 +25,8 @@ export class DeskObject extends DurableObject<ChatEnv> {
   constructor(ctx: DurableObjectState, env: ChatEnv) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'idle', at INTEGER NOT NULL, last TEXT NOT NULL DEFAULT '', seq INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0)");
+    // What each person has read. Whoever has nothing here for a chat hasn't seen it.
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS reads (chat TEXT NOT NULL, person TEXT NOT NULL, seq INTEGER NOT NULL, had INTEGER NOT NULL DEFAULT 0, ends TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (chat, person)) WITHOUT ROWID");
     // Deleted chats that aren't cleaned up yet. Only the id is left of them, and that goes too.
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS deleted (id TEXT PRIMARY KEY, tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL)");
   }
@@ -32,9 +37,41 @@ export class DeskObject extends DurableObject<ChatEnv> {
       .map((r) => ({ ...r, state: r.state as ChatInfo["state"], main: r.id === MAIN, archived: !!r.archived }));
   }
   private say(frame: DeskFrame): void { for (const socket of this.ctx.getWebSockets()) if (here(socket)) send(socket, frame); }
-  private tell(id: string): void {
+  /** Shows everybody how a chat stands, each with what they have read themselves. Or only one person, in all their windows. */
+  private tell(id: string, only?: string): void {
     const [chat] = this.rows("id = ?", id);
-    if (chat) this.say({ t: "chat", chat });
+    if (!chat) return;
+    const reads = new Map(this.reads(id).map((r) => [r.person, r.seq]));
+    for (const socket of this.ctx.getWebSockets()) {
+      const person = here(socket);
+      if (person && (only === undefined || person.id === only)) send(socket, { t: "chat", chat: { ...chat, read: reads.get(person.id) ?? 0 } } satisfies DeskFrame);
+    }
+  }
+
+  // ---- What each person has read ----
+
+  private reads(chat: string): Read[] { return this.ctx.storage.sql.exec<Read>("SELECT person, seq, had, ends FROM reads WHERE chat = ?", chat).toArray(); }
+  /** The list as one person sees it. Who comes here for the first time finds as new only what nobody has read yet, and not everything there is. */
+  private listOf(person: string): ChatInfo[] {
+    const { sql } = this.ctx.storage;
+    // Everybody who has been here has something for the main chat, because that is always there.
+    if (!sql.exec("SELECT 1 FROM reads WHERE chat = ? AND person = ?", MAIN, person).toArray().length) sql.exec("INSERT OR IGNORE INTO reads (chat, person, seq, had) SELECT id, ?, read, read FROM chats", person);
+    const reads = new Map(sql.exec<{ chat: string; seq: number }>("SELECT reads.chat, reads.seq FROM chats JOIN reads ON reads.chat = chats.id AND reads.person = ?", person).toArray().map((r) => [r.chat, r.seq]));
+    return this.rows().map((chat) => ({ ...chat, read: reads.get(chat.id) ?? 0 }));
+  }
+  private saw(id: string, person: string, upTo: number): void {
+    const { sql } = this.ctx.storage, [chat] = this.rows("id = ?", id), seq = Math.min(chat?.seq ?? 0, upTo);
+    if (!chat || !(seq > 0)) return;
+    sql.exec("UPDATE chats SET read = ? WHERE id = ? AND read < ?", seq, id, seq);
+    if (sql.exec("INSERT INTO reads (chat, person, seq) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET seq = excluded.seq WHERE seq < excluded.seq", id, person, seq).rowsWritten) this.tell(id, person);
+  }
+  /** Another version may be on show. Its messages can have lower numbers than what somebody has read in the one before, so a number alone doesn't say whether they have seen it. */
+  private shows(id: string, line: number[]): void {
+    const on = new Set(line);
+    for (const { person, seq, had, ends } of this.reads(id)) {
+      const all = [...new Set([...JSON.parse(ends) as number[], seq])].filter((n) => n > had), now = Math.max(had, ...all.filter((n) => on.has(n))), off = JSON.stringify(all.filter((n) => !on.has(n)));
+      if (now !== seq || off !== ends) this.ctx.storage.sql.exec("UPDATE reads SET seq = ?, ends = ? WHERE chat = ? AND person = ?", now, off, id, person);
+    }
   }
 
   /** The first time anybody comes here, there is a main chat. */
@@ -73,6 +110,7 @@ export class DeskObject extends DurableObject<ChatEnv> {
     if (!chat || chat.main) return;
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec("DELETE FROM chats WHERE id = ?", id);
+      this.ctx.storage.sql.exec("DELETE FROM reads WHERE chat = ?", id);
       this.ctx.storage.sql.exec("INSERT OR IGNORE INTO deleted (id, next) VALUES (?, ?)", id, Date.now() + AGAIN[0]! * 1000);
     });
     this.say({ t: "gone", id });
@@ -133,11 +171,12 @@ export class DeskObject extends DurableObject<ChatEnv> {
   // ---- For the chats ----
 
   /** How a chat stands. */
-  stands(id: string, now: Standing): void {
+  stands(id: string, { line, ...now }: Standing): void {
     const [chat] = this.rows("id = ?", id);
     if (!chat) return;
     const { state, at, last, seq } = { ...chat, ...now };
     this.ctx.storage.sql.exec("UPDATE chats SET state = ?, at = ?, last = ?, seq = ? WHERE id = ?", state, at, last, seq, id);
+    if (line) this.shows(id, line);
     this.tell(id);
   }
   /** What came of something the main chat asked for. `answer`: which one it was, so that it hears of it once. `wakes`: it may act on that by itself. */
@@ -154,11 +193,12 @@ export class DeskObject extends DurableObject<ChatEnv> {
     const [theirs, ours] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(ours);
     ours.serializeAttachment(person);
-    send(ours, { t: "desk", me: { id: person.id, name: person.name }, chats: this.rows() } satisfies DeskFrame);
+    send(ours, { t: "desk", me: { id: person.id, name: person.name }, chats: this.listOf(person.id) } satisfies DeskFrame);
     return new Response(null, { status: 101, webSocket: theirs, headers: protocol(request) });
   }
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
-    if (!here(socket)) return;
+    const person = here(socket);
+    if (!person) return;
     if (typeof data !== "string" || data.length > 10_000) return;
     let ask: DeskAsk;
     try { ask = JSON.parse(data); } catch { return; }
@@ -172,10 +212,7 @@ export class DeskObject extends DurableObject<ChatEnv> {
       const found = await this.find(String(ask.text ?? ""), () => this.looking.get(socket) === ask.id);
       if (found) send(socket, { t: "found", id: ask.id, ...found } satisfies DeskFrame);
     }
-    else if (ask.t === "read") {
-      const { rowsWritten } = this.ctx.storage.sql.exec("UPDATE chats SET read = MIN(seq, ?) WHERE id = ? AND read < MIN(seq, ?)", Number(ask.seq) || 0, ask.id, Number(ask.seq) || 0);
-      if (rowsWritten) this.tell(ask.id);
-    }
+    else if (ask.t === "read") this.saw(ask.id, person.id, Number(ask.seq) || 0);
   }
   webSocketClose(socket: WebSocket, code: number): void { try { socket.close(code === 1005 || code === 1006 ? 1000 : code); } catch { /* it is closed */ } }
 }
