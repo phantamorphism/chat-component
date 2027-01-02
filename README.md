@@ -192,6 +192,18 @@ Everybody can switch it off for their chats, in the menu under the main chat's n
 
 An edit is no way to take something back: the old version can be read until the chat is deleted.
 
+## What is new
+
+A chat has a dot in the list while there is something in it that one hasn't seen, and the button that opens the chat counts those. Whoever has the end of a chat in front of them has read it, in all their windows.
+
+**Where several people share a `desk`,** each has marks of their own, by their `id`. What one reads stays new to the others, and nobody is told who has read what.
+
+- **Somebody new on a desk** finds as new what nobody has read yet, not everything that was ever said there. From then on it's what they haven't seen themselves.
+- **After an update from a version before this,** the same goes for everybody once: what was read on the desk is read for each of them.
+- **When another version of an edited message is put on show,** the chat is new to those who haven't seen that one to its end.
+
+`ChatInfo` has it as numbers: `seq` is the last message, and `read` the last one that whoever asks has seen.
+
 ## Search
 
 The field above the list looks through the names and messages of all chats, archived ones too. Every word has to be in the same message, and capitals and accents don't count. Pressing what was found opens the chat at that message, and puts its version on show if it's in another one. What tools returned and what is inside files isn't looked through.
@@ -216,7 +228,6 @@ There is no index: each chat looks through its own messages when somebody asks. 
 
 ## What is missing
 
-- What is read is kept for a desk, not for each person who shares it.
 - A limit is for an account. There is none for everybody together, unless all have the same account.
 - No voice.
 - A single version can't be deleted, only the whole chat.

@@ -26,8 +26,9 @@ export interface ChatInfo {
   at: number;
   /** The first words of the last message. */
   last: string;
-  /** The number of the last message, and of the last one somebody has seen. */
+  /** The number of the last message. */
   seq: number;
+  /** The number of the last one that whoever gets this list has seen. What others have seen isn't in it. */
   read: number;
   archived: boolean;
 }
