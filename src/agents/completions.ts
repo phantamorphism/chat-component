@@ -1,10 +1,10 @@
 // A model that speaks OpenAI's chat completions. Many do: OpenRouter, servers on one's own machine, Workers AI. Where
 // they differ, this takes what each of them sends.
 import type { AgentEvent, Turn } from "../agent";
-import { asText, attached, fresh, linesOf, MAX_ROUNDS, TOO_MANY, turns } from "./common";
+import { asText, attached, fresh, guessed, linesOf, MAX_ROUNDS, TOO_MANY, turns } from "./common";
 
 /** Sends one request and returns its stream of events. Throws what the person should read. */
-export type Send = (body: { model: string; stream: true; messages: unknown[]; tools?: unknown[] }, signal: AbortSignal) => Promise<ReadableStream<Uint8Array>>;
+export type Send = (body: { model: string; stream: true; stream_options?: object; messages: unknown[]; tools?: unknown[] }, signal: AbortSignal) => Promise<ReadableStream<Uint8Array>>;
 interface Call { id: string; name: string; input: string; /** What some models need to get back, such as a signature of their thoughts. */ more: Record<string, unknown> }
 
 export async function* completions(label: string, model: string, send: Send, turn: Turn): AsyncGenerator<AgentEvent> {
@@ -12,15 +12,18 @@ export async function* completions(label: string, model: string, send: Send, tur
   const tools = turn.tools.map(({ name, description, input }) => ({ type: "function", function: { name, description, parameters: input } }));
   const messages = await conversation(turn);
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    let text = "", reasoning = "", why: string | null = null, over = false;
+    let text = "", reasoning = "", why: string | null = null, over = false, usage: any = null, came = false;
     const details: unknown[] = [], calls: Call[] = [];
     try {
-      for await (const line of linesOf(await send({ model, stream: true, messages, ...(tools.length && { tools }) }, signal))) {
+      const stream = await send({ model, stream: true, messages, ...(tools.length && { tools }) }, signal);
+      came = true;
+      for await (const line of linesOf(stream)) {
         if (!line.startsWith("data:")) continue;
         const data = line.slice(5).trim();
         if (data === "[DONE]") { over = true; break; }
         let m: any;
         try { m = JSON.parse(data); } catch { continue; }
+        if (m.usage && typeof m.usage === "object") usage = m.usage; // of the whole request, and the last one counts
         if (m.error) throw new Error(`${label} has a problem: ${String(m.error.message ?? m.error).slice(0, 300)}`);
         const choice = m.choices?.[0], delta = choice?.delta ?? (typeof m.response === "string" || m.tool_calls ? { content: m.response, tool_calls: m.tool_calls } : {});
         if (typeof delta.content === "string" && delta.content) { text += delta.content; yield { type: "text", text: delta.content }; }
@@ -37,9 +40,11 @@ export async function* completions(label: string, model: string, send: Send, tur
         if (choice?.finish_reason) why = choice.finish_reason;
       }
     } catch (e) {
+      if (came) yield used(model, usage, messages, text + reasoning);
       if (signal.aborted) return;
       throw e;
     }
+    yield used(model, usage, messages, text + reasoning + calls.map((c) => c?.input ?? "").join(""));
     if (signal.aborted) return;
     // A call that was cut off may still look whole, so nothing is run unless the answer came to its end.
     if (why === "length") throw new Error("The answer got too long. Ask for it in smaller parts.");
@@ -60,6 +65,13 @@ export async function* completions(label: string, model: string, send: Send, tur
     if (text) yield { type: "text", text: "\n\n" }; // what comes next is another paragraph
   }
   throw new Error(TOO_MANY);
+}
+
+/** What a request has used. A server that doesn't say it, or had no time to because of Stop, gets a guess. Most count what came from the cache among the rest. */
+function used(model: string, said: any, messages: unknown[], wrote: string): AgentEvent {
+  const n = (v: unknown) => (typeof v === "number" && v > 0 ? v : 0), more = said?.prompt_tokens_details ?? {}, cached = n(more.cached_tokens), stored = n(more.cache_write_tokens);
+  const read = said ? n(said.prompt_tokens) : guessed(JSON.stringify(messages, (key, value) => (key === "image_url" ? undefined : value)).length);
+  return { type: "used", model, cached, stored, input: Math.max(0, read - cached - stored), output: Math.max(n(said?.completion_tokens), said?.completion_tokens === undefined ? guessed(wrote.length) : 0), ...(typeof said?.cost === "number" && { cost: said.cost }) };
 }
 
 async function conversation(turn: Turn): Promise<unknown[]> {

@@ -1,6 +1,7 @@
 // The page's side of the connection, without anything to look at. A page with an interface of its own can use this and
 // leave the rest. It keeps what is to be sent until the server has it, so going offline loses nothing.
-import type { Acts, AgentInfo, ChatAsk, ChatFrame, ChatInfo, DeskAsk, DeskFrame, FileInfo, Hit, Message, Model, Pick } from "../protocol";
+import { current } from "../limits";
+import type { Acts, AgentInfo, ChatAsk, ChatFrame, ChatInfo, DeskAsk, DeskFrame, FileInfo, Hit, Message, Model, Pick, Use } from "../protocol";
 
 export interface ClientOptions {
   /** Where the server is, such as "/chat". */
@@ -56,6 +57,8 @@ export class ChatClient extends Store {
   me: { id: string; name: string } | null = null;
   /** Whether the list has come at least once. */
   ready = false;
+  private used: Use | null = null;
+  private turning: ReturnType<typeof setTimeout> | undefined;
   /** What the server sends for the page around the chat. */
   onhost: (event: { chat: string; name: string; detail: unknown }) => void = () => {};
   /** Called when a chat was deleted, here or anywhere else. */
@@ -80,15 +83,25 @@ export class ChatClient extends Store {
     else if (frame.t === "desk") {
       const before = this.chats;
       this.chats = frame.chats; this.ready = true; this.me = frame.me;
+      this.count(frame.use ?? null);
       // Deleted while there was no connection.
       for (const { id } of before) if (!this.get(id)) this.gone(id);
     }
+    else if (frame.t === "use") { if (this.used && this.used.turn > frame.use.turn) return; this.count(frame.use); }
     else { const at = this.chats.findIndex((c) => c.id === frame.chat.id); if (at < 0) this.chats.push(frame.chat); else this.chats[at] = frame.chat; }
     this.chats.sort((a, b) => Number(b.main) - Number(a.main) || b.at - a.at);
     this.changed();
   }
   private gone(id: string): void { const chat = this.open.get(id); this.open.delete(id); chat?.end(); this.ongone(id); }
   get(id: string): ChatInfo | undefined { return this.chats.find((c) => c.id === id); }
+  /** How much this person has used, and how much they may. null: it isn't known. */
+  get use(): Use | null { return this.used && current(this.used); }
+  private count(use: Use | null): void {
+    this.used = use;
+    clearTimeout(this.turning);
+    // Everything is drawn again when the next day or hour begins. No timer can wait much longer than that.
+    if (use) this.turning = setTimeout(() => { this.count(this.use); this.changed(); }, Math.min(...current(use).spans.map((s) => s.ends)) - Date.now() + 500);
+  }
   /** Chats with something new in them. */
   get unread(): number { return this.chats.filter((c) => !c.archived && c.seq > c.read && c.state !== "working").length; }
 
@@ -116,7 +129,7 @@ export class ChatClient extends Store {
   }
   /** Lets go of a chat that nobody looks at. What is still to be sent goes first. */
   leave(id: string): void { const chat = this.open.get(id); if (chat && !chat.unsent.length) { chat.close(); this.open.delete(id); } }
-  close(): void { removeEventListener("online", this.hurry); this.wire.close(); for (const chat of this.open.values()) chat.close(); this.open.clear(); }
+  close(): void { removeEventListener("online", this.hurry); clearTimeout(this.turning); this.wire.close(); for (const chat of this.open.values()) chat.close(); this.open.clear(); }
 }
 
 export class OpenChat extends Store {

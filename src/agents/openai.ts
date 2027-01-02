@@ -23,6 +23,7 @@ export const openai: Agent = {
     };
     return {
       label,
+      costs: base === OPENROUTER,
       async models() {
         const { data = [] } = await (await ask("/models", "the list of models", AbortSignal.timeout(10_000))).json<{ data?: { id: string; name?: string }[] }>();
         return data.map(({ id, name }) => ({ id, name: name ?? id })).sort((a, b) => a.name.localeCompare(b.name));
@@ -31,12 +32,17 @@ export const openai: Agent = {
         const model = turn.model ?? fallback;
         // Which models there are changes all the time and depends on the address, so guessing one would only fail later.
         if (!model) throw new Error(`Pick a model for ${label} below, or set OPENAI_MODEL.`);
-        yield* completions(label, model, async (body, signal) => (await ask("/chat/completions", model, signal, body)).body!, turn);
+        yield* completions(label, model, async (body, signal) => {
+          const go = (body: object) => ask("/chat/completions", model, signal, body).then((r) => r.body!);
+          // They only say what it has used when they are asked to. A few servers don't know that question and refuse it.
+          try { return await go({ ...body, stream_options: { include_usage: true } }); } catch (e) { if (/stream_options|include_usage/.test(said(e))) return await go(body); throw e; }
+        }, turn);
       },
     };
   },
 };
 
+const said = (e: unknown) => String((e as Error)?.message ?? e);
 const hostOf = (base: string) => { try { return new URL(base).host; } catch { return "The model"; } };
 
 /** The person can do something about some errors, so those are said in words. Never with the key, which some servers repeat. */

@@ -1,6 +1,7 @@
 // <chat-box>: the chat in a page. One element, three forms: floating over the page, a sidebar beside it, or filling the
 // place it is in. It draws into a shadow of its own, so the page's styles and its styles don't reach each other.
-import type { ChatInfo, FileInfo, Hit, Message, Part } from "../protocol";
+import { first, limitOf, near, reached, share } from "../limits";
+import type { ChatInfo, FileInfo, Hit, Message, Part, Use } from "../protocol";
 import { LIMITS } from "../protocol";
 import { standsOf } from "../versions";
 import { has, wordsOf } from "../words";
@@ -53,10 +54,11 @@ export class ChatBox extends HTMLElement {
   private launcher = h("button", { type: "button", class: "launcher ui-button ui-main ui-only", onclick: () => { this.open = !this.open; } }, icon("chat"), h("span", { class: "count", hidden: true }));
   private seek = h("input", { type: "search", class: "ui-input", placeholder: "Search", "aria-label": "Search all chats", maxlength: LIMITS.find, autocomplete: "off" });
   private entries = h("div", { class: "entries" });
+  private usage = h("details", { class: "usage ui-group", hidden: true });
   private listTitle = h("h2", { class: "ui-title" });
   private list = h("nav", { class: "list", "aria-label": "Chats" },
     h("header", { class: "ui-bar" }, this.listTitle, iconButton("plus", "New chat", () => this.create()), iconButton("close", "Back to the chat", () => { this.listing = false; this.draw(); }, "back")),
-    this.seek, this.entries);
+    this.seek, this.entries, this.usage);
   private called = h("button", { type: "button", class: "title ui-button ui-plain" });
   private settings = menuOn(this.called, () => { const now = this.client?.get(this.now); return !now ? [] : now.main ? this.setting() : this.acts(now); });
   private head = h("header", { class: "head ui-bar" }, this.called); // its menu looks for it at once
@@ -77,7 +79,8 @@ export class ChatBox extends HTMLElement {
   private form_ = h("form", { class: "write", onsubmit: (e: Event) => { e.preventDefault(); this.send(); } }, this.editBar, this.chips, this.words,
     h("div", { class: "tools" }, iconButton("attach", "Add files", () => this.input.click()), this.picker, this.choices.menu, h("span", { class: "ui-grow" }), this.halt, this.go), this.input);
   private offline = h("p", { class: "offline ui-notice ui-is-wait", role: "status", hidden: true }, "No connection. What you write is sent when it's back.");
-  private talk = h("div", { class: "talk" }, this.head, this.settings.menu, h("div", { class: "scroll" }, this.log, this.latest), this.offline, this.form_);
+  private limit = h("p", { class: "limit ui-notice ui-is-wait", role: "status", hidden: true });
+  private talk = h("div", { class: "talk" }, this.head, this.settings.menu, h("div", { class: "scroll" }, this.log, this.latest), this.offline, this.limit, this.form_);
   private edge = h("div", { class: "edge", role: "separator", "aria-orientation": "vertical", "aria-label": "Width of the chat", tabindex: 0 });
   private panel = h("section", { class: "panel", "aria-label": "Chat" }, this.edge, this.list, this.talk);
   /** Around everything, so that Palette's tokens reach the menus and dialogs too. */
@@ -208,7 +211,7 @@ export class ChatBox extends HTMLElement {
     if (this.wanting) { this.wanting = false; this.words.focus(); }
     this.panel.classList.toggle("listing", this.listing);
     this.offline.hidden = at.live || !at.ready || at.gone;
-    this.drawList(); this.drawHead(); this.drawLog(); this.drawWrite(); this.drawChips(); this.seen();
+    this.drawList(); this.drawUse(); this.drawHead(); this.drawLog(); this.drawWrite(); this.drawChips(); this.seen();
   }
 
   private making = new Set<string>();
@@ -235,6 +238,24 @@ export class ChatBox extends HTMLElement {
         away.length ? h("details", { class: "ui-group", open: !folded }, h("summary", { class: "ui-item" }, h("span", { class: "ui-item-text" }, "Archived"), h("small", {}, String(away.length))), h("ul", { class: "ui-list" }, ...away.map((c) => h("li", {}, this.entry(c))))) : null);
     }
     if (focused) this.entries.querySelector<HTMLElement>(focused)?.focus();
+  }
+
+  // ---- How much was used ----
+
+  private useKey = "";
+  private drawUse(): void {
+    const use = this.client!.use, key = JSON.stringify(use);
+    if (key === this.useKey) return;
+    this.useKey = key;
+    const full = use && reached(use), some = use && (full || near(use));
+    this.limit.hidden = !some;
+    if (some) this.limit.textContent = `${full ? `${limitOf(full)} is reached.` : `${share(some.span, some.kind)} used.`} It starts again ${when(some.span.ends)}.`;
+    this.usage.hidden = !use || !use.spans.some((s) => s.answers || s.most);
+    if (!use || this.usage.hidden) return;
+    const { span, kind } = first(use);
+    fill(this.usage, h("summary", { class: "ui-item", title: "How much was used" }, h("span", { class: "ui-item-text" }, `${share(span, kind)} ${since(span)}`)),
+      h("dl", {}, ...use.spans.flatMap((s) => [h("dt", {}, capital(since(s))), h("dd", {}, (["answers", "tokens", "cost"] as const).filter((k) => s[k] || s.most?.[k] !== undefined || k === "answers").map((k) => share(s, k)).join(", "))])),
+      h("p", {}, use.shared ? "All chats of everybody who shares this with you." : "All your chats together."));
   }
 
   // ---- Looking for something in all chats ----
@@ -468,6 +489,7 @@ export class ChatBox extends HTMLElement {
     const { from, state } = message;
     let kept = this.shown.get(message.id);
     if (!kept) { kept = { el: h("article"), blocks: [], keys: [], state: "" }; kept.el.append(h("div", { class: "parts" })); this.shown.set(message.id, kept); }
+    const use = this.client!.use, full = use && reached(use);
     const { el, blocks, keys } = kept, parts = el.querySelector(".parts")!;
     const mine = this.mine(message) && !!message.seq && message.seq !== Infinity;
     el.className = `ui-message ${from.kind} ${state}${message.alone ? " alone" : ""}${this.editing?.id === message.id ? " editing" : ""}${["found", "quiet"].map((c) => (el.classList.contains(c) ? ` ${c}` : "")).join("")}`; // these two are set elsewhere
@@ -482,7 +504,7 @@ export class ChatBox extends HTMLElement {
       blocks[i] = block; keys[i] = key;
     });
     el.setAttribute("aria-busy", String(state === "working")); // so that a screen reader waits for all of it
-    const foot = JSON.stringify([state, message.error, last, from.name, at.agents.length, mine, message.versions, at.busy && !!(message.versions || state === "queued"), message.gone]);
+    const foot = JSON.stringify([state, message.error, last, from.name, at.agents.length, mine, message.versions, at.busy && !!(message.versions || state === "queued"), message.gone, last && full?.span.ends]);
     if (kept.state !== foot) {
       kept.state = foot;
       for (const old of [...el.children]) if (old !== parts) old.remove();
@@ -495,7 +517,7 @@ export class ChatBox extends HTMLElement {
       if (says || mine || (from.kind === "agent" && state === "done" && text)) {
         const copying = h("button", { type: "button", class: "ui-button ui-plain", title: "Copy as Markdown", onclick: () => void copy(text, copying) }, icon("copy"), "Copy");
         el.append(h("footer", {}, says && h("span", { class: state === "failed" || state === "cut" ? "ui-bad" : null }, says),
-          from.kind === "agent" && last && ["failed", "stopped", "cut"].includes(state) && h("button", { type: "button", class: "ui-button ui-plain", onclick: () => { this.stuck = true; at.retry(); } }, icon("refresh"), "Try again"),
+          from.kind === "agent" && last && ["failed", "stopped", "cut"].includes(state) && h("button", { type: "button", class: "ui-button ui-plain", disabled: !!full, title: full ? `Not before it starts again, ${when(full.span.ends)}` : null, onclick: () => { this.stuck = true; at.retry(); } }, icon("refresh"), "Try again"),
           from.kind === "agent" && state === "done" && text && copying,
           this.versions(message, at),
           mine && h("button", { type: "button", class: "ui-button ui-plain", title: "Edit this message", onclick: () => this.edit(at.messages.find((m) => m.id === message.id) ?? message) }, icon("edit"), "Edit")));
@@ -677,6 +699,13 @@ function soon(run: () => void): () => void {
 /** A few names, and how many more there are. */
 const listed = (names: string[]): string => (names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));
 function listen(on: EventTarget, name: string, f: () => void): () => void { on.addEventListener(name, f); return () => on.removeEventListener(name, f); }
+type Span = Use["spans"][number];
+const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+/** When something will be, for the person who reads it. */
+const when = (at: number) => (at - Date.now() < 24 * 3600_000 ? `at ${clock(at)}` : `on ${new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long" })} at ${clock(at)}`);
+/** Which time a span is. Days begin by UTC, so here that is often not at midnight. */
+const since = ({ per, starts }: Span) => (per === "month" ? `in ${new Date(starts).toLocaleDateString(undefined, { month: "long", timeZone: "UTC" })}` : per === "day" && new Date(starts).getHours() + new Date(starts).getMinutes() === 0 ? "today" : `since ${clock(starts)}`);
+const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 function ago(at: number): string {
   const minutes = Math.floor((Date.now() - at) / 60_000);

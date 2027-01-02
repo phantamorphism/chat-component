@@ -12,6 +12,7 @@ async function* respond(turn: Turn): AsyncGenerator<AgentEvent | string> {
   const asked = message ? written({ ...message, parts: message.parts.filter((p) => p.type === "text") }).replace(/^\[Message from.*\]\n/, "") : "";
   const say = async function* (text: string) { for (const piece of text.match(/\s*\S+/g) ?? []) { if (signal.aborted) return; yield piece; await pause(22, signal); } };
   await pause(400, signal);
+  yield { type: "used", input: 0, output: 0 }; // there is no model
 
   const starts = [...asked.matchAll(/(?:^|\band\b|[.;\n])\s*start (?:a chat (?:called|named) )?["“]?([^"”:.;\n]{2,40}?)["”]?\s*:\s*([^.;\n]+)/gi)];
   const done = message ? [] : [...new Set(fresh(turn.messages).filter((m) => m.from.kind === "chat").map((m) => m.from.name))];

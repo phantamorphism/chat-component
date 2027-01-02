@@ -1,6 +1,7 @@
 // The server side: hand it to a Worker, under any path. See README.md.
-import type { Agent, Tool } from "../agent";
-import type { Person } from "../protocol";
+import type { Agent, Tool, Used } from "../agent";
+import { checked } from "../limits";
+import type { Limit, Person } from "../protocol";
 import ui, { fonts } from "../ui.gen";
 import { ChatObject } from "./chat";
 import type { About, ChatEnv, Setup } from "./chat";
@@ -27,6 +28,13 @@ export interface ServeOptions<E = any> {
    * answers, and how often it gives other chats something to do in them. 5 and 10 if left out.
    */
   acts?: boolean | { answers?: number; tasks?: number };
+  /**
+   * How much somebody may use, such as `{ per: "day", answers: 50, cost: 2 }`, or several of these. Asked anew for each
+   * answer, so a change counts at once. Without it everything is counted and shown, and nothing is limited.
+   */
+  limits?: Limit | Limit[] | null | ((person: Person, env: E) => Limit | Limit[] | null | undefined | Promise<Limit | Limit[] | null | undefined>);
+  /** What this has cost, in dollars, for agents that don't say it themselves. undefined: there is no price for it. Then an answer ends there if money is limited. */
+  price?(used: Used & { agent: string }, env: E): number | undefined;
   /** Origins of other pages that may use it. Its own always may. */
   origins?: string[];
 }
@@ -34,7 +42,7 @@ export interface Served {
   fetch(request: Request, env: ChatEnv): Promise<Response>;
   /** Export a class made from each, bound as CHATS and CHAT_DESKS. */
   Chat: new (ctx: DurableObjectState, env: any) => ChatObject & { setup: any };
-  Desk: new (ctx: DurableObjectState, env: any) => DeskObject;
+  Desk: new (ctx: DurableObjectState, env: any) => DeskObject & { setup: any };
 }
 
 const refuse = (status: number, text: string) => Response.json({ text }, { status });
@@ -46,11 +54,15 @@ export function serveChat(options: ServeOptions): Served {
     acts: options.acts === false || !(answers > 0) ? null : { answers, tasks },
     agents, tools: options.tools ?? (() => []),
     instructions: (person, env) => (typeof options.instructions === "function" ? options.instructions(person, env) : options.instructions ?? ""),
+    limits: async (person, env) => checked(typeof options.limits === "function" ? await options.limits(person, env) : options.limits),
+    price: options.price?.bind(options) ?? null,
   };
+  if (typeof options.limits !== "function") checked(options.limits); // so that a mistake shows when the app starts
   class Chat extends ChatObject { setup = setup; }
+  class Desk extends DeskObject { setup = setup; }
 
   return {
-    Chat, Desk: DeskObject,
+    Chat, Desk,
     async fetch(request, env) {
       const url = new URL(request.url);
       if (!url.pathname.startsWith(`${path}/`)) return refuse(404, "There is nothing here.");

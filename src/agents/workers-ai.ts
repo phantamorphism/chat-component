@@ -23,4 +23,4 @@ export const workersAI: Agent = {
     }, turn) };
   },
 };
-const whole = (answer: any) => (answer?.choices?.[0]?.message ? { choices: [{ delta: answer.choices[0].message, finish_reason: answer.choices[0].finish_reason }] } : answer);
+const whole = (answer: any) => (answer?.choices?.[0]?.message ? { choices: [{ delta: answer.choices[0].message, finish_reason: answer.choices[0].finish_reason }], usage: answer.usage } : answer);

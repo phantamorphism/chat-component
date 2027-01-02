@@ -27,7 +27,7 @@ async function model(answer) {
     event("response.output_item.added", { output_index: 0, item: said.text === undefined ? item : { ...item, content: [] } });
     for (const delta of said.text?.match(/\s*\S+/g) ?? []) { event("response.output_text.delta", { item_id: item.id, output_index: 0, content_index: 0, delta }); await sleep(said.slow ?? 0); }
     event("response.output_item.done", { output_index: 0, item });
-    event("response.completed", { response: { id, usage: { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 } } });
+    event("response.completed", { response: { id, usage: { input_tokens: 1000, input_tokens_details: { cached_tokens: 400 }, output_tokens: 50, output_tokens_details: null, total_tokens: 1050 } } });
     response.end();
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -99,6 +99,14 @@ real("Codex gets the host's tools and nothing else, and uses them", async () => 
   assert.match(JSON.stringify(first.input), /The page around this chat shows one note/);
   assert.match(JSON.stringify(first.input), /Some text/);
   assert.doesNotMatch(JSON.stringify(ai.asked), /FROM-THEIR/);
+});
+
+real("what it has used is counted for each request", async () => {
+  const list = await it.connect(""), page = await chatWith(), before = list.today();
+  page.send("Write hello into the note"); await page.done("done", 40_000);
+  await until("it's counted", () => list.today().tokens - before.tokens === 1300); // twice 600 that weren't in the cache, and 50
+  page.send("Hi"); await page.done("done", 40_000);
+  await until("the next one too", () => list.today().tokens - before.tokens === 1950 && list.today().answers - before.answers === 2);
 });
 
 real("with every model it offers", async () => {

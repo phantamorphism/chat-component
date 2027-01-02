@@ -10,7 +10,7 @@ const { outputFiles: [{ text }] } = await build({ entryPoints: ["src/ui/index.ts
 const CHATS = ["main", "venue"].map((id, i) => ({ id, name: ["Main", "Venue"][i], main: !i, state: "idle", at: 1, last: "", seq: 0, read: 0, archived: false }));
 
 /** A page with an open chat in it, and a server that says what the test says. frames: whether the browser draws. */
-async function page(t, { frames }) {
+async function page(t, { frames, use }) {
   const problems = [], virtualConsole = new VirtualConsole().on("jsdomError", (e) => problems.push(e.message));
   const { window } = new JSDOM("<body></body>", { url: "http://localhost/", runScripts: "outside-only", virtualConsole }), { document } = window, wires = [], asked = [];
   t.after(() => { document.querySelector("chat-box").remove(); window.close(); assert.deepEqual(problems, []); });
@@ -22,7 +22,7 @@ async function page(t, { frames }) {
   window.WebSocket = class {
     static OPEN = 1;
     readyState = 1;
-    constructor(at) { wires.push(Object.assign(this, { path: new URL(at).pathname })); setTimeout(() => this.hear(this.path.endsWith("/live") ? { t: "desk", me: { id: "me", name: "Me" }, chats: CHATS } : { t: "open", messages: [], more: false, activity: null, agents: [{ name: "a", label: "Agent" }], needs: [], pick: { agent: null, model: null }, acts: { on: null, rests: false } })); }
+    constructor(at) { wires.push(Object.assign(this, { path: new URL(at).pathname })); setTimeout(() => this.hear(this.path.endsWith("/live") ? { t: "desk", me: { id: "me", name: "Me" }, chats: CHATS, ...(use && { use }) } : { t: "open", messages: [], more: false, activity: null, agents: [{ name: "a", label: "Agent" }], needs: [], pick: { agent: null, model: null }, acts: { on: null, rests: false } })); }
     hear(frame) { this.onmessage?.({ data: JSON.stringify(frame) }); }
     send(data) { asked.push(JSON.parse(data)); }
     close() {}
@@ -31,7 +31,7 @@ async function page(t, { frames }) {
   document.body.innerHTML = '<chat-box src="/chat" form="sidebar" open></chat-box><main></main>';
   const box = document.querySelector("chat-box"), root = box.shadowRoot;
   return { window, document, box, root, asked, log: () => root.querySelector(".log").textContent, title: () => root.querySelector(".title")?.textContent,
-    wire: (id) => wires.findLast((w) => w.path.endsWith(`/${id}`)) };
+    wire: (id) => wires.findLast((w) => w.path.endsWith(`/${id}`)), list: () => wires.findLast((w) => w.path.endsWith("/live")) };
 }
 const answer = (words, state = "working") => ({ t: "message", message: { id: "m1", seq: 1, at: 1, from: { kind: "agent", name: "Agent" }, parts: [{ type: "text", text: words }], state } });
 
@@ -76,4 +76,28 @@ test("with frames it is drawn in the next one, and not once more by the clock", 
   p.wire("main").hear(answer("Later"));
   await sleep(350);
   assert.equal(drawn, 1);
+});
+
+test("how much was used shows under the list, a limit shows when it's near, and with nothing left nobody can try again", async (t) => {
+  const used = (answers, more = {}) => ({ turn: answers, spans: [["day", 9 * 3600_000], ["month", 20 * 24 * 3600_000]].map(([per, left]) => ({ per, starts: Date.now() - 3600_000, ends: Date.now() + left, answers, tokens: answers * 1000, cost: 0, ...(per === "day" && { most: { answers: 10 } }) })), ...more });
+  const p = await page(t, { frames: true, use: used(3) }), $ = (s) => p.root.querySelector(s);
+  await until("the chat is there", () => p.title() === "Main", 3000);
+  assert.match($(".usage summary").textContent, /^3 of 10 answers since /);
+  assert.match($(".usage dl").textContent, /3 of 10 answers, 3K tokens/);
+  assert.equal($(".limit").hidden, true);
+  p.wire("main").hear({ t: "message", message: { ...answer("It").message, state: "failed", error: "No." } });
+  const again = () => [...p.root.querySelectorAll(".log footer button")].find((b) => b.textContent === "Try again");
+  await until("it can be tried again", () => again() && !again().disabled);
+  p.list().hear({ t: "use", use: used(8) });
+  await until("it's near", () => !$(".limit").hidden);
+  assert.match($(".limit").textContent, /^8 of 10 answers used\. It starts again at /);
+  p.list().hear({ t: "use", use: used(10) });
+  await until("it's reached", () => /^The limit of 10 answers a day is reached\. It starts again at /.test($(".limit").textContent));
+  await until("nobody can try again", () => again().disabled);
+  p.list().hear({ t: "use", use: used(9) }); await sleep(50); // an older one that comes late
+  assert.match($(".limit").textContent, /is reached/);
+  const over = used(11); over.spans[0].ends = Date.now() + 300;
+  p.list().hear({ t: "use", use: over });
+  await until("the next day begins by itself", () => $(".limit").hidden && !again().disabled, 3000);
+  assert.match($(".usage summary").textContent, /^0 of 10 answers/);
 });

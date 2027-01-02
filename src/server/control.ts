@@ -7,8 +7,8 @@ const object = (properties: Record<string, unknown>, ...required: string[]) => (
 const string = (description: string) => ({ type: "string", description });
 const text = (value: unknown, name: string): string => { if (typeof value !== "string" || !value.trim()) throw new Error(`${name}: this has to be a text`); return value.trim(); };
 
-/** `spend` is called before a chat gets something to do, and throws when that would be too much. */
-export function control(desk: DurableObjectStub<DeskObject>, person: Person, spend: () => void): Tool[] {
+/** `spend` is called before a chat gets something to do, and fails when that would be too much. */
+export function control(desk: DurableObjectStub<DeskObject>, person: Person, spend: () => Promise<void>): Tool[] {
   const id = string("The chat's id, from chat_list");
   const named = async (chat: unknown) => (await desk.list()).find((c) => c.id === chat);
   return [
@@ -18,13 +18,13 @@ export function control(desk: DurableObjectStub<DeskObject>, person: Person, spe
       input: object({ name: string("A short name for the list"), text: string("What to do, with everything it needs to know") }, "name", "text"), title: ({ name }) => `Starting ${name}`,
       run: async (input) => {
         const name = text(input.name, "name"), what = text(input.text, "text");
-        spend();
+        await spend();
         const chat = await desk.make(crypto.randomUUID(), name);
         await desk.tellChat(chat.id, what, person);
         return { text: `Started. Its id is ${chat.id}.`, chat: { id: chat.id, name: chat.name } };
       } },
     { name: "chat_tell", description: "Says something in one of the chats. If it's busy, it takes that up when it's done. The answer arrives here as a message.", input: object({ chat: id, text: string("What to say") }, "chat", "text"), title: "Telling a chat",
-      run: async (input) => { const to = text(input.chat, "chat"), what = text(input.text, "text"); if (!(await named(to))) throw new Error("There is no such chat."); spend(); const chat = await desk.tellChat(to, what, person); return { text: `Told ${chat.name}.`, chat: { id: chat.id, name: chat.name } }; } },
+      run: async (input) => { const to = text(input.chat, "chat"), what = text(input.text, "text"); if (!(await named(to))) throw new Error("There is no such chat."); await spend(); const chat = await desk.tellChat(to, what, person); return { text: `Told ${chat.name}.`, chat: { id: chat.id, name: chat.name } }; } },
     { name: "chat_read", description: "The last messages of one of the chats.", input: object({ chat: id, last: { type: "integer", minimum: 1, maximum: 50, description: "How many. 10 if left out" } }, "chat"), title: "Reading a chat", reads: true,
       run: async (input) => JSON.stringify(await desk.readChat(text(input.chat, "chat"), input.last ?? 10)) },
     { name: "chat_stop", description: "Stops what one of the chats is doing.", input: object({ chat: id }, "chat"), title: "Stopping a chat",
