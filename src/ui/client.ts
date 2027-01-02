@@ -108,6 +108,20 @@ export class ChatClient extends Store {
     });
   }
   read(id: string, seq: number): void { this.wire.say({ t: "read", id, seq }); }
+  /** What turns speech into words on the server's side. null: nothing does, so it's up to the browser. */
+  async speech(): Promise<{ label: string } | null> {
+    const response = await fetch(`${this.options.url}/speech`, { headers: await this.headers() }).catch(() => null);
+    if (!response?.ok) throw new Error("There is no connection.");
+    return (await response.json() as { service: { label: string } | null }).service;
+  }
+  /** The words in a recording, a WAV of 16 kHz. Nothing of it is kept. */
+  async transcribe(wav: Blob, language: string | null, signal?: AbortSignal): Promise<string> {
+    const response = await fetch(`${this.options.url}/speech${language ? `?language=${encodeURIComponent(language)}` : ""}`, { method: "POST", body: wav, signal, headers: { ...await this.headers(), "content-type": "audio/wav" } }).catch(() => null);
+    const said = await response?.json().catch(() => null) as { text?: string } | null | undefined;
+    if (!response?.ok) throw new Error(said?.text ?? "There is no connection, so what you said is lost.");
+    return said?.text ?? "";
+  }
+  async headers(): Promise<Record<string, string>> { const pass = await this.options.pass?.(); return pass ? { authorization: `Bearer ${pass}` } : {}; }
 
   chat(id: string): OpenChat {
     let chat = this.open.get(id);
@@ -209,14 +223,13 @@ export class OpenChat extends Store {
   /** It was deleted. */
   end(): void { this.close(); Object.assign(this, { gone: true, messages: [], unsent: [], more: false, activity: null }); this.changed(); }
 
-  private async headers(): Promise<Record<string, string>> { const pass = await this.client.options.pass?.(); return pass ? { authorization: `Bearer ${pass}` } : {}; }
   async upload(file: File): Promise<FileInfo> {
-    const response = await fetch(`${this.client.options.url}/files/${this.id}?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, headers: { ...await this.headers(), "content-type": file.type || "application/octet-stream" } }).catch(() => null);
+    const response = await fetch(`${this.client.options.url}/files/${this.id}?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, headers: { ...await this.client.headers(), "content-type": file.type || "application/octet-stream" } }).catch(() => null);
     if (!response?.ok) throw new Error((await response?.json().catch(() => null) as { text?: string } | null | undefined)?.text ?? "It can't be uploaded at the moment.");
     return response.json();
   }
   async download(id: string): Promise<Blob> {
-    const response = await fetch(`${this.client.options.url}/files/${this.id}/${id}`, { headers: await this.headers() });
+    const response = await fetch(`${this.client.options.url}/files/${this.id}/${id}`, { headers: await this.client.headers() });
     if (!response.ok) throw new Error("This file can't be loaded.");
     return response.blob();
   }
