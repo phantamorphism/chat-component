@@ -26,6 +26,8 @@ export function face(name: string): HTMLElement { return h("ui-avatar", { name, 
 const OWN = {
   beside: "M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM14.5 4.5v15",
   float: "M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM12.5 12h4.5v4h-4.5z",
+  mic: "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5",
+  aloud: "M4 9.5v5h3.5l5 4v-13l-5 4zM16 9.2a4 4 0 0 1 0 5.6M18.6 6.6a7.6 7.6 0 0 1 0 10.8",
 };
 export type Icon = keyof typeof OWN | "attach" | "chat" | "check" | "close" | "copy" | "down" | "edit" | "end" | "left" | "page" | "plus" | "refresh" | "right" | "send" | "side" | "stop";
 export function icon(name: Icon): Element {
@@ -94,12 +96,12 @@ export function menuAt(row: HTMLButtonElement, items: Items): void {
 /** Escape closes the menu and not what is around it. */
 const inside = (menu: UiMenu) => menu.addEventListener("keydown", (e) => { if (e.key === "Escape") e.stopPropagation(); });
 
-/** Asks before something that can't be undone. This is Palette's ask(), which puts its dialog in the page, where its styles may not be. Escape means no, and so does Enter, until somebody goes to the other button. */
-export function confirm(root: ParentNode, { title, text, yes, no = "Cancel" }: { title: string; text: string; yes: string; no?: string }): Promise<boolean> {
+/** Asks before something that can't be undone, or with `mild` before something else that somebody should know first. This is Palette's ask(), which puts its dialog in the page, where its styles may not be. Escape means no, and so does Enter, until somebody goes to the other button. */
+export function confirm(root: ParentNode, { title, text, yes, no = "Cancel", mild }: { title: string; text: string; yes: string; no?: string; mild?: boolean }): Promise<boolean> {
   return new Promise((resolve) => {
     const cancel = h("button", { type: "button", class: "ui-button", onclick: () => dialog.close() }, no);
     const dialog: HTMLDialogElement = h("dialog", { class: "ui-dialog", "aria-label": title }, h("form", { method: "dialog" }, h("h2", { class: "ui-title" }, title), h("p", {}, text),
-      h("footer", {}, cancel, h("button", { class: "ui-button ui-main ui-danger", value: "yes" }, yes))));
+      h("footer", {}, cancel, h("button", { class: `ui-button ui-main${mild ? "" : " ui-danger"}`, value: "yes" }, yes))));
     dialog.addEventListener("close", () => { dialog.remove(); resolve(dialog.returnValue === "yes"); });
     dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); }); // beside it
     root.append(dialog);
