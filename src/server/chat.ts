@@ -509,7 +509,8 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
     count.telling = count.telling.then(async () => this.showUse(count, await counterOf(this.env, count.account).took(run.message.id, { tokens, cost: all }, false, count.limits))).catch(console.error);
   }
   private cost({ agent, model }: Counted, used: Used): number | null {
-    const cost = used.cost ?? this.setup.price?.({ ...used, model: used.model ?? model ?? undefined, agent }, this.env);
+    let cost = used.cost;
+    try { cost ??= this.setup.price?.({ ...used, model: used.model ?? model ?? undefined, agent }, this.env); } catch (e) { console.error(e); } // then there is none
     return typeof cost === "number" && cost >= 0 ? cost : null;
   }
   /** Whether tokens or money are used up in the middle of an answer. Then it ends here, before the model is asked once more. */
