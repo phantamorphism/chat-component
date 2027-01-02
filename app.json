@@ -3,7 +3,7 @@
   "id": "phantamorphism.chat-component",
   "name": "Chat component",
   "description": "A note with the chat beside it, to try the chat component.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "compatibilityDate": "2026-08-01",
   "workers": {
     "web": {
@@ -18,7 +18,10 @@
         "ANTHROPIC_API_KEY": { "secret": "ANTHROPIC_API_KEY" },
         "OPENAI_API_KEY": { "secret": "OPENAI_API_KEY" },
         "OPENAI_BASE_URL": { "secret": "OPENAI_BASE_URL" },
-        "OPENROUTER_API_KEY": { "secret": "OPENROUTER_API_KEY" }
+        "OPENROUTER_API_KEY": { "secret": "OPENROUTER_API_KEY" },
+        "SPEECH_BASE_URL": { "secret": "SPEECH_BASE_URL" },
+        "SPEECH_API_KEY": { "secret": "SPEECH_API_KEY" },
+        "SPEECH_MODEL": { "secret": "SPEECH_MODEL" }
       }
     }
   },

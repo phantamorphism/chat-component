@@ -13,6 +13,8 @@ import type { Item, Items } from "./kit";
 import { copy, show } from "./markdown";
 import { Pointing } from "./point";
 import type { Around, Thing } from "./point";
+import { Mouth, aloud, canHear, canRecord, joined, ownEar, recordingEar } from "./voice";
+import type { Hearing } from "./voice";
 
 export type Form = "floating" | "sidebar" | "page";
 export interface Context { /** What people see, such as a title. */ label: string; /** What the agent gets with it. */ text: string }
@@ -24,11 +26,13 @@ interface Attachment { key: string; name: string; size: number; info?: FileInfo;
 interface Editing { id: string; seq: number; text: string; files: Attachment[]; context: Context | null; thing?: Said }
 /** What a message was about, of what the page has. */
 type Said = Pick<Thing, "id" | "label" | "text">;
+/** Somebody is speaking. `act` is null while it isn't known yet what listens. What is said goes between `before` and `after`. */
+interface Speaking { chat: string; act: Hearing | null; live: boolean; where: string; state: "waits" | "gets" | "on" | "ends"; since: number; before: string; after: string }
 const FORMS: Form[] = ["floating", "sidebar", "page"];
 const WIDTH = { min: 320, first: 640 };
 
 export class ChatBox extends HTMLElement {
-  static observedAttributes = ["src", "form", "open", "chat", "theme", "heading"];
+  static observedAttributes = ["src", "form", "open", "chat", "theme", "heading", "voice"];
   /** Gives a pass for each connection, for a host that doesn't use cookies. Set it before the element is in the page. */
   pass: (() => Promise<string> | string) | undefined;
   /** What is open or selected in the page. Asked before each message. People see its label, and can leave it out. */
@@ -81,12 +85,18 @@ export class ChatBox extends HTMLElement {
   private words = h("textarea", { rows: 1, "aria-label": "Message", maxlength: LIMITS.text });
   private picker = h("button", { type: "button", class: "picker ui-button ui-plain" });
   private choices = menuOn(this.picker, () => this.pickable(), { long: () => this.models().length > 12, opened: () => this.learn() });
+  private mic = iconButton("mic", "Speak", () => void this.speak(), "mic");
+  private clock = h("span", { class: "clock", "aria-hidden": "true" });
+  private voiceSays = h("strong", { class: "ui-grow", role: "status" });
+  private voiceNote = h("p", {});
+  private voiceEnd = iconButton("close", "Close", () => this.unspeak());
+  private voiceBar = h("div", { class: "editbar voicebar", hidden: true }, h("p", {}, h("i", { class: "ui-dot ui-is-bad" }), this.voiceSays, this.clock, this.voiceEnd), this.voiceNote);
   private go = h("button", { type: "button", class: "ui-button ui-main ui-only", title: "Send", "aria-label": "Send", onclick: () => this.send() }, icon("send"));
   private halt = h("button", { type: "button", class: "ui-button ui-main ui-only", title: "Stop", "aria-label": "Stop", onclick: () => this.at?.stop() }, icon("stop"));
   private aims = h("button", { type: "button", class: "ui-button ui-plain ui-only", title: "Point at something in the page", "aria-label": "Point at something in the page", hidden: true, onclick: () => { this.makeWay(); void this.pointing.point(undefined, false); } }, mark());
   private input = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.attach([...this.input.files ?? []]); this.input.value = ""; } });
-  private form_ = h("form", { class: "write", onsubmit: (e: Event) => { e.preventDefault(); this.send(); } }, this.editBar, this.chips, this.words,
-    h("div", { class: "tools" }, iconButton("attach", "Add files", () => this.input.click()), this.aims, this.picker, this.choices.menu, h("span", { class: "ui-grow" }), this.halt, this.go), this.input);
+  private form_ = h("form", { class: "write", onsubmit: (e: Event) => { e.preventDefault(); this.send(); } }, this.editBar, this.voiceBar, this.chips, this.words,
+    h("div", { class: "tools" }, iconButton("attach", "Add files", () => this.input.click()), this.aims, this.picker, this.choices.menu, h("span", { class: "ui-grow" }), this.mic, this.halt, this.go), this.input);
   private offline = h("p", { class: "offline ui-notice ui-is-wait", role: "status", hidden: true }, "No connection. What you write is sent when it's back.");
   private talk = h("div", { class: "talk" }, this.head, this.settings.menu, h("div", { class: "scroll" }, this.log, this.latest), this.offline, this.form_);
   private edge = h("div", { class: "edge", role: "separator", "aria-orientation": "vertical", "aria-label": "Width of the chat", tabindex: 0 });
@@ -114,7 +124,7 @@ export class ChatBox extends HTMLElement {
       this.scrolled();
       if (this.log.scrollTop < 200) this.at?.older();
     }, { passive: true });
-    this.words.addEventListener("input", () => { this.keepDraft(); this.drawWrite(); });
+    this.words.addEventListener("input", () => { if (this.speaking?.live) this.hush(); this.trouble = ""; this.keepDraft(); this.drawWrite(); });
     this.words.addEventListener("focus", () => this.drawChips());
     this.words.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
@@ -136,10 +146,10 @@ export class ChatBox extends HTMLElement {
     this.panel.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); this.panel.classList.add("drop"); } });
     this.panel.addEventListener("dragleave", (e) => { if (!this.panel.contains(e.relatedTarget as Node)) this.panel.classList.remove("drop"); });
     this.panel.addEventListener("drop", (e) => { e.preventDefault(); this.panel.classList.remove("drop"); this.attach([...e.dataTransfer?.files ?? []]); });
-    // Escape ends the editing, wherever the keyboard is in here, and only the next one closes the chat.
+    // Escape ends the speaking, and then the editing, wherever the keyboard is in here, and only the next one closes the chat.
     this.panel.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
-      if (this.editing) { e.preventDefault(); e.stopPropagation(); this.unedit(); } else if (this.form === "floating") { this.open = false; this.launcher.focus(); }
+      if (this.speaking) { e.preventDefault(); e.stopPropagation(); void this.spoken(); } else if (this.editing) { e.preventDefault(); e.stopPropagation(); this.unedit(); } else if (this.form === "floating") { this.open = false; this.launcher.focus(); }
     });
     this.resizing();
   }
@@ -175,7 +185,7 @@ export class ChatBox extends HTMLElement {
     this.client = new ChatClient({ url: src, pass: this.pass });
     this.client.onhost = (detail) => this.dispatchEvent(new CustomEvent<HostEvent>("chat-host", { detail, bubbles: true, composed: true }));
     this.client.ongone = (id) => { this.remember(`draft:${id}`, undefined); this.files.delete(id); this.edits.delete(id); this.hits = this.hits?.filter((hit) => hit.chat !== id) ?? null; };
-    this.ends = [() => clearTimeout(this.typing), this.client.watch(() => this.draw()), listen(document, "visibilitychange", () => this.seen()), () => { this.waiting?.(); this.waiting = null; }];
+    this.ends = [() => clearTimeout(this.typing), this.client.watch(() => this.draw()), listen(document, "visibilitychange", () => this.seen()), this.mouth.watch(() => this.draw()), () => { this.speaking?.act?.drop(); this.speaking = null; this.service = undefined; this.asking = null; clearTimeout(this.tick); }, () => { this.waiting?.(); this.waiting = null; }];
     const wide = new ResizeObserver(() => { const is = this.panel.clientWidth >= 600; if (is !== this.panel.classList.contains("wide")) { this.panel.classList.toggle("wide", is); this.draw(); } if (this.stuck) this.log.scrollTop = this.log.scrollHeight; });
     wide.observe(this.panel);
     this.ends.push(() => wide.disconnect());
@@ -196,7 +206,7 @@ export class ChatBox extends HTMLElement {
     if (name === "chat" && now) this.enter(now);
     if (name === "open" || name === "form") {
       this.remember("place", { ...this.recall<object>("place"), form: this.form, open: this.open });
-      if (this.open) { this.stuck = true; this.wanting = true; }
+      if (this.open) { this.stuck = true; this.wanting = true; } else { this.hush(); this.mouth.stop(); } // nothing listens that one can't see
       this.dispatchEvent(new CustomEvent("chat-toggle", { detail: { open: this.open, form: this.form }, bubbles: true, composed: true }));
     }
     this.draw();
@@ -206,6 +216,7 @@ export class ChatBox extends HTMLElement {
   private enter(id: string): void {
     if (this.at?.id === id) { this.listing = false; this.draw(); return; }
     const before = this.at?.id;
+    this.hush(); this.mouth.stop(); this.trouble = "";
     this.unwatch?.();
     this.now = id; this.at = this.client!.chat(id);
     if (before && !this.pointing.holds(before)) this.client!.leave(before);
@@ -237,6 +248,7 @@ export class ChatBox extends HTMLElement {
     // A chat that went away, or was never there.
     if (client.ready && client.chats.length && !client.get(at.id) && !this.making.has(at.id) && !at.gone) { this.enter("main"); return; }
     if (!open) return;
+    if (this.talks) void this.ask();
     if (this.wanting) { this.wanting = false; this.words.focus(); }
     this.panel.classList.toggle("listing", this.listing);
     this.offline.hidden = at.live || !at.ready || at.gone;
@@ -453,6 +465,7 @@ export class ChatBox extends HTMLElement {
   /** Takes a message back into the field, with its files and what the page had open then. */
   private edit(message: Message): void {
     if (this.at!.gone) return;
+    this.hush();
     const { id, seq, parts } = message, about = parts.find((p) => p.type === "context" && p.thing === undefined) as Context | undefined, thing = parts.find((p) => p.type === "context" && p.thing !== undefined) as (Context & { thing: string }) | undefined;
     if (this.editing?.id !== id) {
       const text = parts.flatMap((p) => (p.type === "text" ? p.text : [])).join("\n\n");
@@ -467,6 +480,7 @@ export class ChatBox extends HTMLElement {
   }
   /** Goes on with what was being written before. */
   private unedit(): void {
+    this.hush();
     this.edits.delete(this.now);
     this.words.value = this.recall<string>(`draft:${this.now}`) ?? ""; this.chipKey = "";
     this.draw(); this.words.focus();
@@ -502,7 +516,7 @@ export class ChatBox extends HTMLElement {
     if (!kept) { kept = { el: h("article"), blocks: [], keys: [], state: "" }; kept.el.append(h("div", { class: "parts" })); this.shown.set(message.id, kept); }
     const { el, blocks, keys } = kept, parts = el.querySelector(".parts")!;
     const mine = this.mine(message) && !!message.seq && message.seq !== Infinity;
-    el.className = `ui-message ${from.kind} ${state}${message.alone ? " alone" : ""}${this.editing?.id === message.id ? " editing" : ""}${["found", "quiet"].map((c) => (el.classList.contains(c) ? ` ${c}` : "")).join("")}`; // these two are set elsewhere
+    el.className = `ui-message ${from.kind} ${state}${message.alone ? " alone" : ""}${this.editing?.id === message.id ? " editing" : ""}${this.reading === message.id ? " reading" : ""}${["found", "quiet"].map((c) => (el.classList.contains(c) ? ` ${c}` : "")).join("")}`; // these two are set elsewhere
     const groups = grouped(message.parts);
     while (blocks.length > groups.length) { blocks.pop()!.remove(); keys.pop(); }
     groups.forEach((group, i) => {
@@ -514,7 +528,7 @@ export class ChatBox extends HTMLElement {
       blocks[i] = block; keys[i] = key;
     });
     el.setAttribute("aria-busy", String(state === "working")); // so that a screen reader waits for all of it
-    const foot = JSON.stringify([state, message.error, last, from.name, at.agents.length, mine, message.versions, at.busy && !!(message.versions || state === "queued"), message.gone]);
+    const foot = JSON.stringify([state, message.error, last, from.name, at.agents.length, mine, message.versions, at.busy && !!(message.versions || state === "queued"), message.gone, from.kind === "agent" && this.talks && !!this.mouth.voice(this.language), this.reading === message.id]);
     if (kept.state !== foot) {
       kept.state = foot;
       for (const old of [...el.children]) if (old !== parts) old.remove();
@@ -529,11 +543,32 @@ export class ChatBox extends HTMLElement {
         el.append(h("footer", {}, says && h("span", { class: state === "failed" || state === "cut" ? "ui-bad" : null }, says),
           from.kind === "agent" && last && ["failed", "stopped", "cut"].includes(state) && h("button", { type: "button", class: "ui-button ui-plain", onclick: () => { this.stuck = true; at.retry(); } }, icon("refresh"), "Try again"),
           from.kind === "agent" && state === "done" && text && copying,
+          from.kind === "agent" && state === "done" && text && this.talks && !!this.mouth.voice(this.language) && this.readButton(message.id, parts),
           this.versions(message, at),
           mine && h("button", { type: "button", class: "ui-button ui-plain", title: "Edit this message", onclick: () => this.edit(at.messages.find((m) => m.id === message.id) ?? message) }, icon("edit"), "Edit")));
       }
     }
     return el;
+  }
+
+  /** The message that is being read aloud. */
+  private reading: string | null = null;
+  private mouth = new Mouth();
+  private readButton(id: string, parts: Element): HTMLElement {
+    const on = this.reading === id;
+    return h("button", { type: "button", class: "ui-button ui-plain aloud", title: on ? "Stop reading" : "Read it aloud, with a voice of this device", onclick: () => {
+      if (this.reading === id) return this.mouth.stop();
+      this.hush();
+      const blocks = [...parts.querySelectorAll(".words")].flatMap((w) => aloud(w));
+      this.mouth.read(blocks, this.language, () => { this.reading = null; this.redraw(id); });
+      this.reading = id; this.redraw(id);
+    } }, icon(on ? "stop" : "aloud"), on ? "Stop" : "Listen");
+  }
+  /** Draws it, and keeps the keyboard on the button, which is a new one then. */
+  private redraw(id: string): void {
+    const on = this.shadowRoot!.activeElement?.classList.contains("aloud") && this.shown.get(id)?.el.contains(this.shadowRoot!.activeElement);
+    this.drawNow();
+    if (on) this.shown.get(id)?.el.querySelector<HTMLElement>(".aloud")?.focus({ preventScroll: true });
   }
 
   /** Whether a chat that something refers to is gone. */
@@ -618,22 +653,24 @@ export class ChatBox extends HTMLElement {
     this.chips.hidden = !this.chips.childElementCount;
   }
   private drawWrite(): void {
-    this.drawEdit();
-    const at = this.at!, some = !!this.words.value.trim() || this.attached.some((a) => a.info), going = this.attached.some((a) => !a.info && !a.error);
+    this.drawEdit(); this.drawVoice();
+    const at = this.at!, { speaking } = this, some = !!this.words.value.trim() || this.attached.some((a) => a.info) || (speaking?.state === "on" && !speaking.live), going = this.attached.some((a) => !a.info && !a.error);
     this.form_.hidden = at.gone && !this.words.value; this.words.readOnly = at.gone;
     this.form_.classList.toggle("over", at.gone);
-    this.words.placeholder = at.busy ? "Add something for the next answer" : this.getAttribute("placeholder") ?? "Write a message";
+    this.words.placeholder = speaking ? (speaking.state === "on" && speaking.live ? "Say something" : "") : at.busy ? "Add something for the next answer" : this.getAttribute("placeholder") ?? "Write a message";
     this.words.style.height = "auto"; this.words.style.height = `${Math.min(this.words.scrollHeight, 200)}px`;
     if (this.stuck) this.log.scrollTop = this.log.scrollHeight; // the field may have taken some of its room
     this.halt.hidden = !at.busy;
     this.go.hidden = at.busy && !some;
-    this.go.disabled = !some || going || at.gone;
+    this.go.disabled = !some || going || at.gone || speaking?.state === "ends";
     const model = at.agent && at.pick.agent === at.agent.name && at.pick.model;
     const label = at.agent ? `${at.agent.label}${model ? ` · ${at.models.get(at.agent.name)?.models.find((m) => m.id === model)?.name ?? model}` : ""}` : "";
     if (this.picker.dataset.label !== label) { this.picker.dataset.label = label; fill(this.picker, h("span", {}, label), icon("down")); }
     this.picker.hidden = !label;
   }
   private send(): void {
+    // What is being said goes along, so it waits for the last words. If there are none, it's only over.
+    if (this.speaking) { const { chat, state } = this.speaking; if (state !== "ends") void this.spoken().then((some) => { if (some && this.client && this.now === chat) this.send(); }); return; }
     const at = this.at!, text = this.words.value.trim(), files = this.attached.flatMap((a) => a.info ?? []);
     if (at.gone || (!text && !files.length) || this.attached.some((a) => !a.info && !a.error)) return;
     const { editing } = this;
@@ -643,6 +680,121 @@ export class ChatBox extends HTMLElement {
     this.words.value = ""; this.attached.length = 0;
     this.keepDraft(); this.draw();
   }
+
+  // ---- Speaking ----
+
+  /** What turns speech into words on the server's side. null: nothing. undefined: it isn't known yet. */
+  private service: { label: string } | null | undefined;
+  private speaking: Speaking | null = null;
+  /** Why it didn't work. */
+  private trouble = "";
+  /** What comes of it: whether anything was said. */
+  private heard: Promise<boolean> | null = null;
+  private tick: ReturnType<typeof setTimeout> | undefined;
+  /** Whether people can speak here and have answers read to them. A host can switch both off. */
+  private get talks(): boolean { return this.getAttribute("voice") !== "off"; }
+  private get language(): string { return navigator.language || "en-US"; }
+  private asking: Promise<void> | null = null;
+  private ask(): Promise<void> { const { client } = this; return this.asking ??= client!.speech().then((s) => { if (this.client === client) { this.service = s; this.draw(); } }, () => {}); }
+
+  /** The button: starts to listen, or ends it. */
+  private async speak(): Promise<void> {
+    if (this.speaking) { if (this.speaking.act) await this.spoken(); else this.unspeak(); return; }
+    const { words, at, now: chat } = this;
+    if (!at || at.gone) return;
+    this.mouth.stop(); this.trouble = "";
+    const it: Speaking = this.speaking = { chat, act: null, live: false, where: "", state: "waits", since: 0, before: "", after: "" };
+    const still = () => this.speaking === it;
+    const fail = (why: string) => { if (still()) { this.speaking = null; this.trouble = why; this.draw(); } };
+    this.draw();
+    // Where the sound goes is never guessed: a host that has a service for it may not want it to go to a browser's maker.
+    if (this.service === undefined) await this.ask();
+    if (still() && this.service === undefined) { this.asking = null; await this.ask(); }
+    if (!still()) return;
+    if (this.service === undefined) return fail("There is no connection.");
+    const { service, client } = this, languages = new Set(navigator.languages.map((l) => l.split("-")[0]));
+    if (!service && !canHear()) return fail("This browser can't turn speech into words.");
+    if (service && !canRecord()) return fail("This browser doesn't give this page a microphone.");
+    const ear = service ? recordingEar(service.label, (wav, signal) => client!.transcribe(wav, languages.size === 1 ? this.language : null, signal)) : await ownEar(this.language, () => { if (still()) { it.state = "gets"; this.draw(); } });
+    if (!still()) return;
+    if (!ear) return fail("Your language is ready on this device now. Press the microphone again to speak.");
+    if (ear.warns && !this.recall<string[]>("warned")?.includes(ear.warns)) {
+      const yes = await confirm(this.whole, { title: "Speak instead of typing?", text: ear.warns, yes: "Go on", mild: true });
+      if (!still()) return;
+      if (!yes) { this.speaking = null; this.draw(); return; }
+      this.remember("warned", [...this.recall<string[]>("warned") ?? [], ear.warns].slice(-10));
+    }
+    Object.assign(it, { live: ear.live, where: ear.where, before: words.value.slice(0, words.selectionStart), after: words.value.slice(words.selectionEnd) });
+    const act = it.act = ear.listen({
+      on: () => { if (still() && (it.state === "waits" || it.state === "gets")) { it.state = "on"; it.since = Date.now(); this.draw(); } },
+      said: (said) => { if (still()) this.put(it, said); },
+    });
+    this.heard = act.words.then((said) => {
+      if (!still()) { if (!it.live) this.add(chat, said); return false; } // recorded, and meanwhile somebody is elsewhere
+      this.speaking = null;
+      if (said) { if (it.live) this.put(it, said); else this.add(chat, said); } else if (it.since) this.trouble = "Nothing was heard.";
+      this.draw();
+      return !!said;
+    }, (e: Error) => { fail(e.message); return false; });
+    if (!matchMedia("(pointer: coarse)").matches) words.focus(); // so that Enter sends it. Under a finger that would bring up the keyboard
+    this.draw();
+  }
+  /** Ends it, and gives back whether anything was said, once all of it is there. */
+  private async spoken(): Promise<boolean> {
+    const it = this.speaking;
+    if (!it?.act) { this.unspeak(); return false; }
+    it.state = "ends"; it.act.stop();
+    this.draw();
+    return this.heard!;
+  }
+  /** Ends it where something else begins. What is in the field already stays there, and what was recorded comes when it's ready. */
+  private hush(): void {
+    const it = this.speaking;
+    if (!it) return;
+    this.speaking = null;
+    if (it.live || !it.act) it.act?.drop(); else it.act.stop();
+    this.draw();
+  }
+  /** Takes back what was said. */
+  private unspeak(): void {
+    const it = this.speaking;
+    this.speaking = null; this.trouble = "";
+    it?.act?.drop();
+    if (it?.live) { this.words.value = it.before + it.after; this.words.setSelectionRange(it.before.length, it.before.length); this.keepDraft(); }
+    this.draw(); this.words.focus();
+  }
+  /** Shows what was said so far, in the place where the cursor was. */
+  private put(it: Speaking, said: string): void {
+    const { words } = this, upto = joined(it.before, said);
+    words.value = joined(upto, it.after).slice(0, LIMITS.text);
+    words.setSelectionRange(upto.length, upto.length);
+    this.keepDraft(); this.drawWrite();
+  }
+  /** Puts something at the cursor, or at the end of what was being written in another chat. */
+  private add(chat: string, said: string): void {
+    if (!said || !this.client) return;
+    if (chat === this.now) { const { words } = this; this.put({ before: words.value.slice(0, words.selectionStart), after: words.value.slice(words.selectionEnd) } as Speaking, said); return; }
+    const editing = this.edits.get(chat);
+    if (editing) editing.text = joined(editing.text, said); else if (!this.client.ready || this.client.get(chat)) this.remember(`draft:${chat}`, joined(this.recall<string>(`draft:${chat}`) ?? "", said));
+  }
+  private drawVoice(): void {
+    const { speaking: it, trouble, at } = this;
+    clearTimeout(this.tick);
+    this.mic.hidden = !this.talks || !!at?.gone || !(this.service ? canRecord() : canHear());
+    this.mic.setAttribute("aria-pressed", String(!!it));
+    for (const [button, label] of [[this.mic, it ? "Stop listening" : "Speak"], [this.voiceEnd, it ? "Throw away what was said" : "Close"]] as const) if (button.title !== label) { button.title = label; button.setAttribute("aria-label", label); }
+    this.mic.disabled = it?.state === "ends";
+    this.voiceBar.hidden = !it && !trouble;
+    this.voiceBar.className = `editbar voicebar ${it?.state ?? "trouble"}`;
+    const says = it ? { waits: "One moment", gets: "Getting your language for this device", on: "Listening", ends: "Turning it into words" }[it.state] : trouble, note = it ? it.state === "gets" ? "That happens once. Then what you say stays here." : it.where : "";
+    if (this.voiceSays.textContent !== says) this.voiceSays.textContent = says;
+    if (this.voiceNote.textContent !== note) this.voiceNote.textContent = note;
+    this.voiceNote.hidden = !note;
+    const seconds = it?.state === "on" ? Math.floor((Date.now() - it.since) / 1000) : -1;
+    this.clock.textContent = seconds < 0 ? "" : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    if (seconds >= 0) this.tick = setTimeout(() => this.drawVoice(), 1000 - ((Date.now() - it!.since) % 1000));
+  }
+
   private models(): { id: string; name: string; about?: string }[] { const { at } = this; return (at?.agent && at.models.get(at.agent.name)?.models) ?? []; }
   /** Who can answer, and with which model. */
   private pickable(): Items {

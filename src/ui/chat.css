@@ -68,7 +68,7 @@ mark { background: none; color: var(--ui-text); font-weight: var(--ui-weight-str
 .words.ui-prose { width: 100%; }
 .ui-message > header small { white-space: nowrap; } .ui-message > header > :is(ui-icon, svg) { width: 20px; color: var(--ui-mark); }
 .ui-message > footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-1); min-height: var(--ui-size-control); color: var(--ui-faint); font-size: var(--ui-size-small); } .person > footer { justify-content: flex-end; } .ui-message > footer .ui-button { --ui-size-icon: 14px; margin-inline-start: -9px; font-size: var(--ui-size-small); } .ui-message > footer > span + .ui-button { margin-inline-start: 0; }
-.agent.done:not(:last-of-type) > footer { opacity: 0; min-height: 0; height: 0; transition: opacity var(--ui-time); } .agent:hover > footer, .agent > footer:focus-within { opacity: 1 !important; }
+.agent.done:not(:last-of-type) > footer { opacity: 0; min-height: 0; height: 0; transition: opacity var(--ui-time); } .agent.reading > footer, .agent:hover > footer, .agent > footer:focus-within { opacity: 1 !important; }
 /* What one can do with one's own message shows when one is at it. A finger has no such moment, so there it's always there. */
 .ui-message > footer { position: relative; z-index: 1; } .agent.done:not(:hover, :focus-within) > footer { z-index: auto; } .person > footer .ui-button { margin-inline: 0 -9px; } .person > footer > span + .ui-button { margin-inline-start: var(--ui-space-1); }
 .person.quiet > footer { opacity: 0; min-height: 0; height: 0; pointer-events: none; transition: opacity var(--ui-time); } .person.quiet:hover > footer, .person.quiet > footer:focus-within { opacity: 1; pointer-events: auto; }
@@ -99,6 +99,7 @@ mark { background: none; color: var(--ui-text); font-weight: var(--ui-weight-str
 .write { flex: none; width: calc(100% - 24px); max-width: 744px; margin: var(--ui-space-1) auto max(12px, env(safe-area-inset-bottom)); border: 1px solid var(--ui-edge); border-radius: var(--ui-round-card); background: var(--ui-field); } .write:has(textarea:focus), .panel.drop .write { outline: 2px solid var(--ui-focus); outline-offset: -1px; }
 .write textarea { display: block; width: 100%; margin: 0; padding: 10px 12px 4px; border: 0; outline: 0; background: none; color: inherit; font: var(--ui-size-read)/1.5 var(--ui-font); resize: none; } .write textarea::placeholder { color: var(--ui-faint); opacity: 1; }
 .editbar { padding: 8px 8px 0 12px; color: var(--ui-soft); font-size: var(--ui-size-small); --ui-size-icon: 14px; } .editbar p { margin: 0; } .editbar p:first-child { display: flex; align-items: center; gap: 6px; } .editbar strong { color: var(--ui-text); font-weight: var(--ui-weight-strong); } .editbar .ui-button { --ui-size-control: 24px; } .editbar p + p { padding-inline-end: var(--ui-space-2); }
+.voicebar .ui-dot { flex: none; } .voicebar:not(.on) .ui-dot { display: none; } .voicebar.on .ui-dot { animation: on 1.1s ease-in-out infinite alternate; } @keyframes on { to { opacity: .35; } } .voicebar.trouble strong { color: var(--ui-bad); font-weight: 400; } .clock { font-variant-numeric: tabular-nums; } .tools .mic { --ui-size-icon: 17px; }
 .write.over { background: none; } .write.over :is(.tools, .chips) { display: none; }
 .tools { display: flex; align-items: center; gap: var(--ui-space-1); padding: 5px; } .tools .picker { flex: 0 1 auto; } .tools .ui-main { --ui-size-icon: 14px; } .tools .ui-main:disabled { opacity: 1; background: var(--ui-picked); border-color: transparent; color: var(--ui-soft); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--ui-space-1); margin: 8px 8px 0; } .chip { padding-inline-end: 2px; background: var(--ui-hover); } .chip > span { overflow: hidden; text-overflow: ellipsis; } .chip.wrong small { color: var(--ui-bad); } .chip .ui-button { --ui-size-control: 20px; --ui-size-icon: 12px; }
@@ -126,7 +127,7 @@ button.about { padding: 0; border: 0; background: none; font: inherit; font-size
 ui-menu .both { flex: 1; } ui-menu .both small { display: block; margin: 0; } ui-menu > .ui-input { --ui-size-field: 30px; margin-block-end: 4px; }
 
 @media (pointer: coarse) { .chip .ui-button { --ui-size-control: 32px; } .write textarea { font-size: max(16px, var(--ui-size-read)); } }
-@media (prefers-reduced-motion: reduce) { .ring.going-on, .mark.working { animation: none; } .found { animation: none; outline: 2px solid var(--ui-focus); outline-offset: 4px; } }
+@media (prefers-reduced-motion: reduce) { .ring.going-on, .mark.working, .voicebar.on .ui-dot { animation: none; } .found { animation: none; outline: 2px solid var(--ui-focus); outline-offset: 4px; } }
 /* On a phone there is no beside: an open chat has the whole screen. */
 @media (max-width: 640px) {
   :host(:not([form="page"])[open]) .panel, :host([form="sidebar"].beside[open]) .panel { position: fixed; z-index: 2147483000; inset: 0; width: 100%; max-width: none; height: 100dvh; border: 0; border-radius: 0; }

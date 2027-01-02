@@ -1,6 +1,9 @@
 // The server side: hand it to a Worker, under any path. See README.md.
-import type { Agent, Tool } from "../agent";
+import type { Agent, Env, Tool } from "../agent";
+import { LIMITS } from "../protocol";
 import type { Person } from "../protocol";
+import { transcriptions } from "../speech";
+import type { Speech } from "../speech";
 import ui, { fonts } from "../ui.gen";
 import { ChatObject } from "./chat";
 import type { About, ChatEnv, Setup } from "./chat";
@@ -8,6 +11,8 @@ import { DeskObject, MAIN } from "./desk";
 
 export type * from "../agent";
 export type * from "../protocol";
+export { transcriptions } from "../speech";
+export type { FoundSpeech, Sound, Speech } from "../speech";
 export type { About, ChatEnv } from "./chat";
 
 export interface ServeOptions<E = any> {
@@ -27,6 +32,8 @@ export interface ServeOptions<E = any> {
    * answers, and how often it gives other chats something to do in them. 5 and 10 if left out.
    */
   acts?: boolean | { answers?: number; tasks?: number };
+  /** What turns speech into words, the first one that can be used here. The browser does it if none can. If left out, it's any server that speaks OpenAI's audio transcriptions, once SPEECH_BASE_URL or SPEECH_API_KEY is set. */
+  speech?: Speech[];
   /** Origins of other pages that may use it. Its own always may. */
   origins?: string[];
 }
@@ -39,8 +46,24 @@ export interface Served {
 
 const refuse = (status: number, text: string) => Response.json({ text }, { status });
 
+/** GET: where sound goes here, or null if the browser does it. POST: a recording, and the words in it come back. Nothing is kept. */
+async function spoken(request: Request, url: URL, speech: Speech[], env: ChatEnv): Promise<Response> {
+  const store = { headers: { "cache-control": "no-store" } };
+  let found = null;
+  for (const one of speech) if ((found = await one.find(env as unknown as Env))) break;
+  if (request.method === "GET") return Response.json({ service: found && { label: found.label } }, store);
+  if (!found) return refuse(404, "Nothing here turns speech into words.");
+  if (Number(request.headers.get("content-length")) > LIMITS.sound) return refuse(413, "This is too long.");
+  const wav = new Uint8Array(await request.arrayBuffer());
+  if (wav.length > LIMITS.sound) return refuse(413, "This is too long.");
+  if (new TextDecoder().decode(wav.subarray(0, 4)) !== "RIFF") return refuse(400, "This isn't a recording.");
+  const language = url.searchParams.get("language");
+  try { return Response.json({ text: (await found.hear({ wav, language: language && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(language) ? language : null, signal: AbortSignal.timeout(120_000) })).trim() }, store); }
+  catch (e) { return refuse(502, e instanceof Error && e.message ? e.message : "It didn't work."); }
+}
+
 export function serveChat(options: ServeOptions): Served {
-  const { path = "/chat", who, agents, origins = [] } = options;
+  const { path = "/chat", who, agents, origins = [], speech = [transcriptions] } = options;
   const { answers = 5, tasks = 10 } = typeof options.acts === "object" ? options.acts : {};
   const setup: Setup = {
     acts: options.acts === false || !(answers > 0) ? null : { answers, tasks },
@@ -84,6 +107,7 @@ export function serveChat(options: ServeOptions): Served {
 
       // For a page that wants to know whether there is a chat for this person, before it shows one.
       if (what === "me" && !chat && !live && request.method === "GET") return cors(Response.json({ id: person.id, name: person.name }, { headers: { "cache-control": "no-store" } }));
+      if (what === "speech" && !chat && !live && (request.method === "GET" || request.method === "POST")) return cors(await spoken(request, url, speech, env));
       if (what === "live" && live && more.length === 0 && !file) {
         const at = env.CHAT_DESKS.getByName(desk);
         if (!chat || chat === MAIN) await at.open(desk);
