@@ -6,6 +6,8 @@ export interface Person {
   name: string;
   /** The set of chats they see. Their own if left out, so people who share one name the same. */
   desk?: string;
+  /** Whose use this counts as, for `limits` in serveChat. Their own if left out, so people who share one name the same. */
+  account?: string;
   /** When who they are has to be shown again, in milliseconds, such as when their pass runs out. The page then connects anew, and nothing that is being written is lost. */
   until?: number;
   /** Whatever the host needs to know again in `tools`, such as what this person's pass is limited to. It is kept with the chat and never sent to a page. Put no secrets in it. */
@@ -82,9 +84,32 @@ export interface Pick { agent: string | null; model: string | null }
 export interface Acts { /** null: this chat can't, or the host doesn't want it. */ on: boolean | null; /** Something came in, and it waits until somebody writes, because it has gone far enough by itself or was stopped. */ rests: boolean }
 export interface FileInfo { id: string; name: string; mime: string; size: number }
 
+/** What is counted. */
+export interface Amounts {
+  /** Every one that was begun, also by the main chat on its own, and also if it was stopped. */
+  answers: number;
+  /** What models have read and written. What they read from their cache isn't in it. */
+  tokens: number;
+  /** In dollars, as far as it's known: an agent says it, or the host has given prices. */
+  cost: number;
+}
+export type Per = "hour" | "day" | "month";
+/** How much may be used at most in each hour, day or month. */
+export interface Limit extends Partial<Amounts> { per: Per }
+/** How much somebody has used. */
+export interface Use {
+  /** Goes up with each change, so that an older one that comes later doesn't count. */
+  turn: number;
+  /** The day and the month that go on now, and the hour if that has a limit. `most`: what is limited. */
+  spans: (Amounts & { per: Per; starts: number; ends: number; most?: Partial<Amounts> })[];
+  /** Others have a part in it. */
+  shared?: boolean;
+}
+
 /** To the page, about the list. */
 export type DeskFrame =
-  | { t: "desk"; me: { id: string; name: string }; chats: ChatInfo[] }
+  | { t: "desk"; me: { id: string; name: string }; chats: ChatInfo[]; /** Left out if it can't be told at the moment. */ use?: Use }
+  | { t: "use"; use: Use }
   | { t: "chat"; chat: ChatInfo }
   /** Somebody has deleted it. */
   | { t: "gone"; id: string }

@@ -57,6 +57,7 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 - **`tools`** also gets `{ chat, agent, over }`: for which chat, who answers there, and a signal that aborts when that answer is over.
 - **A tool** has a `name`, a `description`, its `input` as JSON Schema, and `run(input)`. Give it `reads: true` if it changes nothing. It returns text, or `{ text, failed, event }`. The event goes to the page, such as "show this document". Check the input in `run`: it comes from a model.
 - **`acts: false`** keeps the main chat from going on by itself, see [below](#when-another-chat-is-done). `acts: { answers, tasks }` changes how far it goes.
+- **`limits`** says how much somebody may use, see [below](#how-much-is-used-and-limits). Without it nothing is limited.
 - **`speech`** is what turns speech into words, if the browser isn't to do it. See [Speaking and listening](#speaking-and-listening).
 - **Other pages** can't use the chat unless their origin is in `origins`.
 
@@ -130,9 +131,39 @@ Codex can start in a way that leaves out all it has of its own, `isolatedDynamic
 
 `helper/codex.mjs` does this. It speaks Codex's app server on one side and ACP on the other, and lets nothing else of that server through.
 
-**A plugin of your own** is a name, a `find` that says whether it can answer here, and a `respond` that yields what it says. If it keeps something of a chat elsewhere, `forget` deletes that when the chat is deleted. If it remembers what was said by itself, it has to compare that with `turn.messages`, because messages can be edited. `src/agent.ts` is the whole contract, and `demo/scripted.ts` is an example.
+**A plugin of your own** is a name, a `find` that says whether it can answer here, and a `respond` that yields what it says. If it keeps something of a chat elsewhere, `forget` deletes that when the chat is deleted. If it remembers what was said by itself, it has to compare that with `turn.messages`, because messages can be edited. With a `used` event after each request it says how much that was. If it never does, its tokens are guessed. `src/agent.ts` is the whole contract, and `demo/scripted.ts` is an example.
 
 **Every agent can ask.** It has a tool `ask_person`, which shows a question with answers to press, and waits.
+
+## How much is used, and limits
+
+Three things are counted for each person, over all their chats together. The page shows them under the list of chats.
+
+- **Answers:** every one that has begun, also by the main chat on its own or in a chat that it started. One that fails before anything came of it isn't counted.
+- **Tokens:** what models have read and written, as the agent reports it after each request. What a model reads from its cache isn't counted, because it costs little and is nearly all of it in a long chat.
+- **Money:** in dollars, where it's known. OpenRouter says what it took. For others the host gives `price`. Claude Code's own figure isn't used, because it's for its whole session, and nobody pays it with a subscription.
+
+**Nothing is limited until the host sets something.** How much is right depends on who pays, so there is no number to start with:
+
+```ts
+serveChat({
+  // …
+  limits: [{ per: "day", answers: 100, cost: 2 }, { per: "month", cost: 20 }],
+  price: ({ agent, model, input, cached = 0, stored = 0, output }) => (input * 5 + stored * 6.25 + cached * 0.5 + output * 25) / 1e6, // your model's prices
+});
+```
+
+- **`limits`** can also be a function of the person and the bindings, for different people or a setting. It's asked anew for each answer, so a change counts at once. `per` is `hour`, `day` or `month`, and each of them begins by UTC.
+- **For a budget that several people share,** give the same `account` with each of them in `who`. It doesn't matter whether they share their chats too.
+- **With a limit on money,** an agent that doesn't say what it costs needs a `price`. Without one it doesn't answer, and if `price` has none for a model, the answer ends after its first request. So a limit never quietly counts nothing.
+
+**What people see:** from four fifths of a limit on, how much of it is used, above the field. When it's reached, that and when there is more, in their own time. They can still write. The message is kept, the answer says which limit it was, and **Try again** works when there is something left. The same goes for the main chat: it stops going on by itself, and can't start other chats.
+
+**How it's held:** on the server, in one place for each account, where an answer is counted before it begins. So two that begin at the same moment can't both be the last one, and neither a new chat, an edit, deleting a chat nor a restart gives anything back.
+
+- **An answer that is going on** ends when tokens or money run out: the next time it wants to use a tool, before the model is asked again. What it has said and done stays. So it can go over by about one request, and with several chats at once by one for each.
+- **One that was stopped, edited away or cut off** counts as far as it got. Where nobody has said how much that was, it's a guess: a token for four letters.
+- **What isn't counted:** small requests that Claude Code makes for itself, such as for a title, and a service that turns speech into words.
 
 ## The main chat and the others
 
@@ -292,7 +323,7 @@ There is no index: each chat looks through its own messages when somebody asks. 
 
 ## What is missing
 
-- Nothing limits how much somebody uses, apart from what the main chat does by itself.
+- A limit is for an account. There is none for everybody together, unless all have the same account.
 - Only one thing can be pointed at in a message, and there is no microphone in the field at the thing.
 - There is no talking back and forth without hands: answers are only read when somebody asks, and what was said is only sent when somebody sends it.
 - The browser's ear and the voices go by the browser's language, and it can't be changed in the chat.
@@ -306,9 +337,10 @@ There is no index: each chat looks through its own messages when somebody asks. 
 | `src/ui/` | The page's side. `client.ts` draws nothing, `kit.ts` is the only file that knows Palette, `chat.css` has what Palette doesn't, `element.ts` the chat, `point.ts` what is at the things in the page |
 | `scripts/palette.mjs` | Brings Palette's tokens into the chat's shadow root. `package.json` says which version of Palette, and nothing else does |
 | `src/versions.ts` | Which messages are on show when some were edited, and what stays done |
+| `src/limits.ts` | What a limit is, and the words for it, for both sides |
 | `src/speech.ts` | Services that turn speech into words, and the contract for them. What the page does is in `src/ui/voice.ts` |
 | `src/words.ts` | How words are found in a text, for both sides |
-| `src/server/` | `chat.ts` is one chat, `desk.ts` the list, `control.ts` the main chat's tools |
+| `src/server/` | `chat.ts` is one chat, `desk.ts` the list, `control.ts` the main chat's tools, `count.ts` how much was used |
 | `src/agents/`, `src/agent.ts` | The plugins, and the contract they are made with |
 | `helper/` | Runs programs that speak ACP. `codex.mjs` makes Codex one of them |
 | `demo/` | A small host that uses all of it |

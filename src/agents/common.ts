@@ -1,7 +1,9 @@
 // What the plugins have in common: how a conversation is written down for a model.
 import type { Env, Turn } from "../agent";
+import { guessed } from "../limits";
 import type { Message } from "../protocol";
 
+export { guessed };
 export const MAX_ROUNDS = 60;
 export const TOO_MANY = "This took too many steps, so I stopped.";
 

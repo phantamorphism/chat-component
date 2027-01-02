@@ -1,7 +1,7 @@
 // Claude over Anthropic's API, with a key.
 import Anthropic from "@anthropic-ai/sdk";
 import type { Agent, AgentEvent, Turn } from "../agent";
-import { asText, attached, fresh, MAX_ROUNDS, setting, TOO_MANY, turns } from "./common";
+import { asText, attached, fresh, guessed, MAX_ROUNDS, setting, TOO_MANY, turns } from "./common";
 
 type Beta = Anthropic.Beta.Messages.BetaMessage;
 type Block = Anthropic.Beta.Messages.BetaContentBlockParam;
@@ -39,6 +39,8 @@ async function* respond(client: Anthropic, model: string, turn: Turn): AsyncGene
       : f.kind === "text" ? [{ type: "text", text: asText(f) }] : []) : [];
     messages.push({ role, content: [...files, { type: "text", text: content || "(no text)" }] });
   }
+  /** The request that is going on: what the API said of it at its beginning, and how much has come since. */
+  let begun: Beta | null = null, letters = 0;
   try {
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const stream = client.beta.messages.stream({
@@ -48,9 +50,13 @@ async function* respond(client: Anthropic, model: string, turn: Turn): AsyncGene
       }, { signal });
       let spoke = false;
       for await (const event of stream) {
+        if (event.type === "message_start") { begun = event.message; letters = 0; }
+        if (event.type === "content_block_delta") letters += lettersOf(event.delta);
         if (event.type === "content_block_delta" && event.delta.type === "text_delta") { spoke = true; yield { type: "text", text: event.delta.text }; }
       }
       const message = await stream.finalMessage(), { said, calls } = parts(message);
+      begun = null;
+      yield* used(message);
       if (message.stop_reason === "pause_turn") { messages.push({ role: "assistant", content: said }); continue; }
       if (message.stop_reason === "refusal") throw new Error("Claude declined to answer this.");
       if (message.stop_reason === "max_tokens") throw new Error("The answer got too long. Ask for it in smaller parts.");
@@ -70,9 +76,16 @@ async function* respond(client: Anthropic, model: string, turn: Turn): AsyncGene
     }
     throw new Error(TOO_MANY);
   } catch (e) {
+    if (begun) yield* used({ ...begun, usage: { ...begun.usage, output_tokens: Math.max(begun.usage.output_tokens, guessed(letters)) } });
     if (signal.aborted) return;
     throw explained(e);
   }
+}
+const lettersOf = (delta: object): number => Object.values(delta).reduce((n: number, v) => n + (typeof v === "string" ? v.length : 0), 0);
+
+/** What a request has used. If more than one model had a part in it, each says it for itself. */
+function* used({ model, usage }: Beta): Generator<AgentEvent> {
+  for (const u of usage.iterations?.length ? usage.iterations : [usage]) yield { type: "used", input: u.input_tokens, output: u.output_tokens, cached: u.cache_read_input_tokens ?? 0, stored: u.cache_creation_input_tokens ?? 0, model: "model" in u && typeof u.model === "string" ? u.model : model };
 }
 
 /** What Claude said, as it goes back to it, and the tools it calls. After a fallback, what the first model had begun doesn't count any more, except for its words. */

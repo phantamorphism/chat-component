@@ -1,10 +1,12 @@
 // The list of somebody's chats. It knows how each one stands, and it is the only one that can make a chat.
 import { DurableObject } from "cloudflare:workers";
 import { LIMITS } from "../protocol";
-import type { ChatInfo, DeskAsk, DeskFrame, Hit, Person, Pick as Picked } from "../protocol";
+import type { ChatInfo, DeskAsk, DeskFrame, Hit, Limit, Person, Pick as Picked, Use } from "../protocol";
 import { wordsOf } from "../words";
-import { here, protocol, send, UNNAMED } from "./chat";
-import type { ChatEnv } from "./chat";
+import { accountOf, counterOf, here, protocol, send, UNNAMED } from "./chat";
+import type { ChatEnv, Setup } from "./chat";
+import { Counter } from "./count";
+import type { Taken } from "./count";
 
 export const MAIN = "main";
 type Row = { id: string; name: string; state: string; at: number; last: string; seq: number; read: number; archived: number };
@@ -18,7 +20,9 @@ const FOUND = 50, AT_ONCE = 12;
 /** When to try again to clean up after a deleted chat, in seconds. After the last one it's left at that. */
 const AGAIN = [60, 600, 3600, 6 * 3600, 24 * 3600, 7 * 24 * 3600];
 
-export class DeskObject extends DurableObject<ChatEnv> {
+export abstract class DeskObject extends DurableObject<ChatEnv> {
+  /** What the host gave to serveChat, which makes the class that has it. */
+  protected abstract setup: Setup;
   /** What each page looks for at the moment. */
   private looking = new WeakMap<WebSocket, string>();
 
@@ -186,14 +190,30 @@ export class DeskObject extends DurableObject<ChatEnv> {
   /** Something was edited in a chat, so answers that the main chat knows are no longer there, or are again. */
   async turned(gone: string[], back: string[]): Promise<void> { await this.chat(MAIN).mark(gone, back); }
 
+  // ---- What somebody uses. This is asked of the object that counts for an account, see counterOf. ----
+
+  private counter: Counter | null = null;
+  private get counts(): Counter { return this.counter ??= new Counter(this.ctx.storage); }
+  use(limits: Limit[]): Use { return this.counts.use(limits); }
+  begin(id: string, limits: Limit[]): { may: boolean; use: Use } { return this.counts.begin(id, limits); }
+  took(id: string, taken: Taken, guess: boolean, limits: Limit[]): Use { this.counts.took(id, taken, guess); return this.counts.use(limits); }
+  drop(id: string, limits: Limit[]): Use { this.counts.drop(id); return this.counts.use(limits); }
+
+  /** And this of the desk with the chats: it shows it to those whom it's about. */
+  showUse(account: string, use: Use): void {
+    for (const socket of this.ctx.getWebSockets()) { const person = here(socket); if (person && accountOf(person) === account) send(socket, { t: "use", use: seenBy(person, use) } satisfies DeskFrame); }
+  }
+
   // ---- Pages ----
 
   async fetch(request: Request): Promise<Response> {
     const person = JSON.parse(decodeURIComponent(request.headers.get("x-chat-person")!)) as Person;
+    // The list is there also when this can't be told.
+    const use = await this.setup.limits(person, this.env).then((limits) => counterOf(this.env, accountOf(person)).use(limits)).catch((e) => { console.error(e); return undefined; });
     const [theirs, ours] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(ours);
     ours.serializeAttachment(person);
-    send(ours, { t: "desk", me: { id: person.id, name: person.name }, chats: this.listOf(person.id) } satisfies DeskFrame);
+    send(ours, { t: "desk", me: { id: person.id, name: person.name }, chats: this.listOf(person.id), ...(use && { use: seenBy(person, use) }) } satisfies DeskFrame);
     return new Response(null, { status: 101, webSocket: theirs, headers: protocol(request) });
   }
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
@@ -216,4 +236,5 @@ export class DeskObject extends DurableObject<ChatEnv> {
   }
   webSocketClose(socket: WebSocket, code: number): void { try { socket.close(code === 1005 || code === 1006 ? 1000 : code); } catch { /* it is closed */ } }
 }
+const seenBy = (person: Person, use: Use): Use => ({ ...use, ...(accountOf(person) !== person.id && { shared: true }) });
 const clean = (name: string) => name.replace(/\s+/g, " ").trim().slice(0, LIMITS.name) || UNNAMED;

@@ -11,6 +11,11 @@ const last = (m) => m.messages.at(-1), textOf = (content) => (typeof content ===
 const results = (m) => (Array.isArray(last(m).content) ? last(m).content.filter((b) => b.type === "tool_result") : []);
 /** Writes the note when it is asked to, under whatever name the tool has. */
 const writer = (m) => {
+  // What these take is known to the token.
+  if (/for the count/.test(JSON.stringify(m.messages))) return { ...(/A story/.test(textOf(last(m).content)) ? { text: "word ".repeat(600), slow: 20 } : answers(m)), read: 1000, wrote: 200 };
+  return answers(m);
+};
+const answers = (m) => {
   const tool = m.tools?.find((t) => t.name.endsWith("note_write"));
   if (results(m).length) return { text: /They answered/.test(JSON.stringify(results(m))) ? `So it is ${/They answered: (\w+)/.exec(JSON.stringify(results(m)))[1]}.` : "It is **done**." };
   if (/ask me first/i.test(textOf(last(m).content))) return { tool: "ask_person", input: { question: "Which one?", options: ["This", 5, "That"] } };
@@ -93,6 +98,20 @@ test("Claude Code answers over ACP with the host's tools and none of its own, an
   const list = await it.connect("");
   list.say({ t: "delete", id: page.socket.url.split("/").at(-1) });
   await until("it's gone", () => !kept().length, 20_000);
+});
+
+test("what Claude Code has used is counted for each request, also when it goes on with its session and when it's stopped", async (t) => {
+  if (!it.helper.found.includes("claude-code")) return t.skip("Claude Code isn't installed here, or npm run agents hasn't run");
+  const list = await it.connect(""), page = await chatWith("claude-code"), before = list.today();
+  const took = async (answers, tokens) => { await until("it's counted", () => list.today().answers - before.answers === answers && list.today().tokens - before.tokens >= tokens).catch(() => {}); return list.today().tokens - before.tokens; };
+  page.send("Write hello into the note, for the count"); await page.done("done", 40_000);
+  assert.equal(await took(1, 2400), 2400); // two requests, with 1000 and 200 each
+  page.send("Go on, for the count"); await page.done("done", 40_000);
+  assert.equal(await took(2, 3600), 3600, "what was there before isn't counted again");
+  page.send("A story, for the count"); await until("it writes", () => page.text().length > 400, 30_000);
+  page.say({ t: "stop" }); await page.done("stopped");
+  const all = await took(3, 4650);
+  assert.ok(all >= 4650 && all < 5400, `as far as it got: ${all}`);
 });
 
 test("Claude Code forgets what was edited away, and knows it again in the version before, with what it did in both", async (t) => {

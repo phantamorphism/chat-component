@@ -49,6 +49,8 @@ const codex = side(program.stdout, program.stdin, fromCodex), chat = side(proces
 
 /** The one thread there is, and the answer that is being written in it. */
 let thread = null, server = null, model = null, turn = null;
+/** What Codex has said it has used until now. */
+let told = {};
 
 async function fromChat(method, params, asked) {
   if (method === "session/cancel") { if (turn) { turn.stopped = true; halt(); } return; }
@@ -111,6 +113,13 @@ async function fromCodex(method, params, asked) {
   const { item } = params;
   if (/^item\/(started|completed)$/.test(method) && !EXPECTED.has(item?.type)) { turn.fail(new Error("Codex used a tool that it shouldn't have here, so it was stopped.")); halt(); return; }
   if (method === "item/agentMessage/delta") chat.tell("session/update", { sessionId: thread, update: { sessionUpdate: "agent_message_chunk", messageId: params.itemId, content: { type: "text", text: params.delta } } });
+  if (method === "thread/tokenUsage/updated") {
+    // The total goes up with each request. What came since the last time is what is passed on.
+    const { total } = params.tokenUsage, since = (name) => (total[name] ?? 0) - (told[name] ?? 0);
+    const usage = { totalTokens: since("totalTokens"), inputTokens: since("inputTokens"), outputTokens: since("outputTokens"), cachedReadTokens: since("cachedInputTokens"), cachedWriteTokens: since("cacheWriteInputTokens") };
+    told = total;
+    if (usage.totalTokens > 0) chat.tell("session/update", { sessionId: thread, update: { sessionUpdate: "token_usage", model, usage } });
+  }
   if (method === "turn/completed") {
     const { status, error } = params.turn;
     if (status === "failed") turn.fail(new Error(error?.codexErrorInfo === "unauthorized" ? "Authentication required" : plain(error?.message)));
