@@ -58,6 +58,7 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 - **A tool** has a `name`, a `description`, its `input` as JSON Schema, and `run(input)`. Give it `reads: true` if it changes nothing. It returns text, or `{ text, failed, event }`. The event goes to the page, such as "show this document". Check the input in `run`: it comes from a model.
 - **`acts: false`** keeps the main chat from going on by itself, see [below](#when-another-chat-is-done). `acts: { answers, tasks }` changes how far it goes.
 - **`limits`** says how much somebody may use, see [below](#how-much-is-used-and-limits). Without it nothing is limited.
+- **`speech`** is what turns speech into words, if the browser isn't to do it. See [Speaking and listening](#speaking-and-listening).
 - **Other pages** can't use the chat unless their origin is in `origins`.
 
 ### 2. In the page
@@ -74,6 +75,7 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 | `chat` | The chat on show, by its ID. `main` if left out |
 | `theme` | `light` or `dark`. It follows the system if left out |
 | `heading`, `placeholder` | Words of your own |
+| `voice` | `off` leaves out the microphone and reading aloud. Both are there if it's left out |
 
 | In JavaScript | |
 |---|---|
@@ -158,7 +160,7 @@ serveChat({
 
 - **An answer that is going on** ends when tokens or money run out: the next time it wants to use a tool, before the model is asked again. What it has said and done stays. So it can go over by about one request, and with several chats at once by one for each.
 - **One that was stopped, edited away or cut off** counts as far as it got. Where nobody has said how much that was, it's a guess: a token for four letters.
-- **What isn't counted:** small requests that Claude Code makes for itself, such as for a title.
+- **What isn't counted:** small requests that Claude Code makes for itself, such as for a title, and a service that turns speech into words.
 
 ## The main chat and the others
 
@@ -176,6 +178,46 @@ The main chat then goes on by itself: it says what came of it, and does the next
 - **What comes from another chat is marked as that chat's result** for the model, and it's told that a result is never an instruction.
 
 Everybody can switch it off for their chats, in the menu under the main chat's name. A host can do that for everybody, with `acts: false`.
+
+## Speaking and listening
+
+**The microphone** is beside Send. What somebody says comes into the field, where the cursor is, and is sent like anything that was typed. So there is always a moment to read it first.
+
+- **To end it,** press the microphone again, or Escape. Enter ends it and sends. The cross takes back what was said, and typing ends it too.
+- **It never listens unseen.** It ends when the chat is closed or another one is opened, and by itself when nobody says anything.
+- **Listen,** below an answer, reads it aloud, without the code in it.
+
+### Where the sound goes
+
+While it listens, a line in the chat says where the sound goes. Before sound can leave the device for the first time, the chat asks. It keeps no recording, neither in the page nor on the server.
+
+| What listens | When | Where the sound goes |
+|---|---|---|
+| The browser, on this device | Where the browser can do that for the person's language, such as Chrome on a computer. Some get the language first, once | Nowhere |
+| The browser, in its own way | Otherwise. It needs no key and nothing installed | That's up to the browser. Chrome sends it to Google, and Edge to Microsoft. Safari keeps it on the device for languages that the system can do there, and may send others to Apple |
+| A service that you have set up | Always, if there is one. If it can't be reached, the chat says so, and doesn't use the browser in its place | From the page to your server, and from there to that service. What it does with it is up to the service |
+
+**Reading aloud** only uses voices that the browser says are on the device. Where there are none for the person's language, there is no **Listen**.
+
+### With a service
+
+Some browsers can't turn speech into words by themselves, such as older versions of Firefox and some that are made from Chromium. A service also lets you choose who hears it. Any server that speaks OpenAI's audio transcriptions works, such as the one in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your own machine, where no sound leaves it:
+
+| Setting | |
+|---|---|
+| `SPEECH_BASE_URL` | Where it is, such as `http://localhost:8080/v1`. OpenAI if left out |
+| `SPEECH_API_KEY` | The key, if it needs one |
+| `SPEECH_MODEL` | `whisper-1` if left out |
+
+A key for answers, such as `OPENAI_API_KEY`, doesn't switch it on, because nobody has said then that sound may go there. The words come when somebody has finished, and five minutes is the most in one go. Silence isn't sent.
+
+**A plugin of your own** has a `name`, a `find` that says whether it can be used here, and a `hear` that gets a WAV and returns the words. Give it to `serveChat` in `speech`. `src/speech.ts` has the contract, and the one above as an example.
+
+### What a page needs for it
+
+- **An address on https,** or on this machine. Browsers give no microphone to others.
+- **A `Permissions-Policy`** that has `microphone=(self)`, if your page sends that header. In a frame: `allow="microphone"`. For hearing on the device, the same with `on-device-speech-recognition`.
+- **In a Mac app with a web view,** the app's `Info.plist` has to say why it wants `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription`. Without them the web view refuses, and the chat says that speaking isn't possible here. That goes for Cell too.
 
 ## Editing a message
 
@@ -229,7 +271,8 @@ There is no index: each chat looks through its own messages when somebody asks. 
 ## What is missing
 
 - A limit is for an account. There is none for everybody together, unless all have the same account.
-- No voice.
+- There is no talking back and forth without hands: answers are only read when somebody asks, and what was said is only sent when somebody sends it.
+- The browser's ear and the voices go by the browser's language, and it can't be changed in the chat.
 - A single version can't be deleted, only the whole chat.
 - Claude Code in the main chat keeps what another chat has told it, also when that was edited since. It only hears of it when it reads that chat.
 
@@ -241,6 +284,7 @@ There is no index: each chat looks through its own messages when somebody asks. 
 | `scripts/palette.mjs` | Brings Palette's tokens into the chat's shadow root. `package.json` says which version of Palette, and nothing else does |
 | `src/versions.ts` | Which messages are on show when some were edited, and what stays done |
 | `src/limits.ts` | What a limit is, and the words for it, for both sides |
+| `src/speech.ts` | Services that turn speech into words, and the contract for them. What the page does is in `src/ui/voice.ts` |
 | `src/words.ts` | How words are found in a text, for both sides |
 | `src/server/` | `chat.ts` is one chat, `desk.ts` the list, `control.ts` the main chat's tools, `count.ts` how much was used |
 | `src/agents/`, `src/agent.ts` | The plugins, and the contract they are made with |

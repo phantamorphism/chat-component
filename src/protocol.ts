@@ -158,4 +158,4 @@ export type ChatAsk =
   | { t: "models"; agent: string }
   | { t: "older"; before: number };
 
-export const LIMITS = { text: 100_000, context: 20_000, file: 10 * 1024 * 1024, files: 10, name: 80, find: 200 };
+export const LIMITS = { text: 100_000, context: 20_000, file: 10 * 1024 * 1024, files: 10, name: 80, find: 200, /** Seconds somebody can speak for in one go to a service, and the bytes that this makes. */ speech: 300, sound: 10 * 1024 * 1024 };
