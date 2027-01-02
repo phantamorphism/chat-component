@@ -14,7 +14,7 @@ Needs Node 22 or later. No account, nothing is deployed.
 npm ci && npm start
 ```
 
-Then open http://localhost:8801. It shows a note with the chat beside it. If Claude Code or Codex is installed and signed in on this machine, it answers, without a key. Otherwise pick **Scripted demo** below the message: that is a script with no model in it, which shows what the chat can do.
+Then open http://localhost:8801. It shows a note with the chat beside it. If Claude Code or Codex is installed and signed in on this machine, it answers, without a key. Otherwise pick **Scripted demo** below the message: that is a script with no model in it, which shows what the chat can do. Move the mouse over a line of the note to [change it in place](#changing-something-in-place), or press Ctrl+K (⌘K on a Mac).
 
 **Ctrl+C stops everything.** So does closing the terminal. Nothing it has started stays behind.
 
@@ -80,6 +80,9 @@ The binding names are fixed. In Cell, the same two go under `objects` and `bindi
 |---|---|
 | `box.context = () => ({ label, text })` | What is open or selected in the page. It goes along with each message. People see the label, and can leave it out |
 | `box.refresh()` | Call it when that has changed |
+| `box.things = () => [{ id, label, text, at }]` | What in the page can be pointed at and changed in place. See [Changing something in place](#changing-something-in-place) |
+| `box.point(id)` | Starts to point, such as from a key of your own. Without an `id`, at what has the keyboard |
+| `box.moved()` | Call it when the things are somewhere else and the page can't tell, such as after scrolling in a frame |
 | `box.suggestions = [{ label, text }]` | Shown in the main chat while it's empty |
 | `box.say(text)` | Says something as the person, such as from a button |
 | `box.pass = async () => token` | For an app that doesn't use cookies. It arrives in `who` as `Authorization: Bearer` |
@@ -147,6 +150,56 @@ The main chat then goes on by itself: it says what came of it, and does the next
 - **What comes from another chat is marked as that chat's result** for the model, and it's told that a result is never an instruction.
 
 Everybody can switch it off for their chats, in the menu under the main chat's name. A host can do that for everybody, with `acts: false`.
+
+## Changing something in place
+
+Somebody points at a thing in the page, says there what they want, and sees it change there. The chat doesn't have to be open. It is an ordinary message to the chat that was last on show, so it can be read, edited and stopped there like any other.
+
+- **With the mouse,** a sign appears at what one is over. Press it, write, and press Enter.
+- **With the button** beside the chat's own, or below the field of an open chat, everything can be pressed until one is done. That also works with a finger.
+- **With the keyboard,** up and down go from one thing to the next, right goes into its parts and left to what it is part of. Escape ends it, and what was written is still there the next time.
+- **At the thing** one sees what the agent is doing, its questions with the answers to press, and what came of it. That goes away by itself once the change was seen. When nothing has changed, the words stay until they are closed.
+
+There is no Apply or Discard: the agent changes it with the tools of your app, in that person's name, and everybody sees it as it happens. Undoing it is up to your app.
+
+### What your page does for it
+
+```js
+box.things = () => lines.map((line) => ({
+  id: line.id,                       // what your tools know it by
+  label: `“${line.text}”`,           // what people see
+  text: line.text,                   // what the agent gets with the message
+  at: line.element,                  // where it is
+}));
+```
+
+| | |
+|---|---|
+| `id` | It has to stay the same when the thing changes. That's how the chat knows where to show what happens |
+| `label` | A few words that people know it by |
+| `text` | What it holds now, and what your tools need to find it. When this is different from before, it has changed |
+| `at` | An element, or `{ x, y, width, height }` in the window |
+| `inside` | The frame that `at` is measured in, if it's in one |
+| `of` | The `id` of what it is a part of. List the larger one too |
+| `show` | Brings it into view, if scrolling to the element isn't enough |
+
+- **Give what is in view** and a little around it, if there is a lot. `things` is asked again and again while the mouse moves or somebody points. It may return a promise.
+- **Give `[]`** when nothing can be changed just now, such as for somebody who may only read. Without `things` there is no sign and no button.
+- **Your tools do the changing.** Give them one that changes a single thing, and have it refuse when that isn't what the agent thinks it is. `note_change` in `demo/worker.ts` is an example.
+- **Your page shows the change** the way it shows anybody's. The chat only watches `text`.
+- **No key is taken.** If you want one, call `box.point()` from it. If a question is waiting at a thing, that goes to the question first.
+
+### When the things are in a frame
+
+The page around a frame can't see into it, so the frame tells it, with `postMessage` for example:
+
+1. **Its things,** when `things` is asked: where each one is in the frame. Your page adds `inside: frame`, and a `show` that has the frame scroll there.
+2. **The mouse.** Your page sends it on as a `pointermove` at the frame's element, with `bubbles: true` and the place in the window.
+3. **That it has scrolled** or changed its size. Your page calls `box.moved()`.
+
+While somebody points, the chat lies over the frame. So the turns of the wheel arrive as `wheel` events at the frame's element, and your page sends them into the frame.
+
+What a frame says is content that anybody may have written. Check its shape, and take nothing else from it.
 
 ## Speaking and listening
 
@@ -233,13 +286,14 @@ There is no index: each chat looks through its own messages when somebody asks. 
 ## Safety
 
 - **What a model writes is never HTML.** It is drawn element by element, only `http`, `https` and `mailto` become links, and pictures stay links, so nothing is loaded by itself.
-- **Context, files and what tools return** are marked as content for the model, not instructions. That helps and isn't a guarantee, so give a tool no more power than you would give whoever writes that content.
+- **Context, things that were pointed at, files and what tools return** are marked as content for the model, not instructions. That helps and isn't a guarantee, so give a tool no more power than you would give whoever writes that content.
 - **A file is never opened as a page.** Four kinds of picture are shown, and everything else is only saved.
 - **The helper** listens on this machine only, takes only its own server, and never a web page.
 
 ## What is missing
 
 - Nothing limits how much somebody uses, apart from what the main chat does by itself.
+- Only one thing can be pointed at in a message, and there is no microphone in the field at the thing.
 - There is no talking back and forth without hands: answers are only read when somebody asks, and what was said is only sent when somebody sends it.
 - The browser's ear and the voices go by the browser's language, and it can't be changed in the chat.
 - A single version can't be deleted, only the whole chat.
@@ -249,7 +303,7 @@ There is no index: each chat looks through its own messages when somebody asks. 
 
 | | |
 |---|---|
-| `src/ui/` | The page's side. `client.ts` draws nothing, `kit.ts` is the only file that knows Palette, `chat.css` has what Palette doesn't, `element.ts` the chat |
+| `src/ui/` | The page's side. `client.ts` draws nothing, `kit.ts` is the only file that knows Palette, `chat.css` has what Palette doesn't, `element.ts` the chat, `point.ts` what is at the things in the page |
 | `scripts/palette.mjs` | Brings Palette's tokens into the chat's shadow root. `package.json` says which version of Palette, and nothing else does |
 | `src/versions.ts` | Which messages are on show when some were edited, and what stays done |
 | `src/speech.ts` | Services that turn speech into words, and the contract for them. What the page does is in `src/ui/voice.ts` |
