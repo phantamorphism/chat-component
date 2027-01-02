@@ -69,8 +69,8 @@ export async function ownEar(language: string, getting: () => void): Promise<Ear
 }
 
 const UNHEARD: Record<string, string> = {
-  "not-allowed": "This page may not use the microphone. You can allow it in the browser's settings for this page.",
-  "service-not-allowed": "Speaking isn't possible here. On a Mac, Dictation has to be on in the system's keyboard settings, and an app that shows this page has to allow it too.",
+  "not-allowed": "This page may not use the microphone. That can be changed in the settings of the browser, or of the app that shows this page.",
+  "service-not-allowed": "Speaking isn't possible here. On a Mac, Dictation has to be on in the system's keyboard settings, and Speech Recognition allowed under Privacy & Security for whatever shows this page.",
   "audio-capture": "There is no microphone that works.",
   network: "This browser's speech service can't be reached. Some browsers don't have one.",
   "language-not-supported": "This browser can't turn your language into words.",

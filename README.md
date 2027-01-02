@@ -270,7 +270,8 @@ A key for answers, such as `OPENAI_API_KEY`, doesn't switch it on, because nobod
 
 - **An address on https,** or on this machine. Browsers give no microphone to others.
 - **A `Permissions-Policy`** that has `microphone=(self)`, if your page sends that header. In a frame: `allow="microphone"`. For hearing on the device, the same with `on-device-speech-recognition`.
-- **In a Mac app with a web view,** the app's `Info.plist` has to say why it wants `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription`. Without them the web view refuses, and the chat says that speaking isn't possible here. That goes for Cell too.
+- **In a Mac app with a web view,** the app's `Info.plist` has to say why it wants `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription`. Without them the web view refuses, and the chat says that speaking isn't possible here.
+- **In Cell, version 0.1.25 or later.** It asks by the app's name the first time, and keeps the answer. That can be changed in the app's settings, under **Reach**. When Cell is open in a browser it can't ask, so there the microphone is off until somebody allows it under **Reach**. On Linux, Cell's window has no ear of its own, so it takes [a service](#with-a-service), and an app that shows other sites in frames gets no microphone.
 
 ## Editing a message
 
