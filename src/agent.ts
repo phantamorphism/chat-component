@@ -17,6 +17,8 @@ export interface Found {
   label: string;
   /** What there is to pick from. Asked when somebody opens the picker. Leave it out, and there is no picker. */
   models?(): Promise<Model[]>;
+  /** What an answer has cost comes along with `used`. Where money is limited, one that doesn't say so needs a price from the host. */
+  costs?: boolean;
   /** Answers once. Returning means finished, throwing means failed, and people see the error's message. When the signal aborts, somebody pressed Stop. A string is short for a text event. */
   respond(turn: Turn): AsyncIterable<AgentEvent | string>;
   /** A chat was deleted. `memory` is what this agent kept with it. If something of the chat is kept elsewhere, such as a session on somebody's machine, delete it. Throwing means: ask again later. */
@@ -29,7 +31,22 @@ export type AgentEvent =
   /** What it is doing at the moment, in a few words. The next one takes its place. */
   | { type: "activity"; text: string }
   /** Something it does with a tool of its own. The same id again changes it. Calls through turn.call show up by themselves. */
-  | { type: "step"; id: string; title: string; state: "running" | "done" | "failed"; detail?: string; /** It changes nothing. */ reads?: boolean };
+  | { type: "step"; id: string; title: string; state: "running" | "done" | "failed"; detail?: string; /** It changes nothing. */ reads?: boolean }
+  /** What it has used since the last time it said so, such as after each request to a model. It also counts when it comes right after Stop. */
+  | { type: "used" } & Used;
+
+/** Tokens, and what they cost. Each token is in one of these only. */
+export interface Used {
+  input: number;
+  output: number;
+  /** Read from the model's cache, and written to it. */
+  cached?: number;
+  stored?: number;
+  /** In dollars. */
+  cost?: number;
+  /** Which model it was, for the host's prices. */
+  model?: string;
+}
 
 export interface Turn {
   /** The id that this answer has in `messages` from the next turn on. */

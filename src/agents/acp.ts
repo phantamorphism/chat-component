@@ -1,9 +1,9 @@
 // Any agent that speaks the Agent Client Protocol, https://agentclientprotocol.com: Claude Code, Codex and others, on the
 // machine that the helper runs on, with their own sign-in. A Worker can't start a program, so it asks helper/helper.mjs.
 // The host's tools go to the agent over the same connection (MCP over ACP), so it needs no address and holds no pass.
-import type { Agent, AgentEvent, Env, Turn } from "../agent";
+import type { Agent, AgentEvent, Env, Turn, Used } from "../agent";
 import type { Message, Model } from "../protocol";
-import { asText, attached, fresh, linesOf, setting, turns } from "./common";
+import { asText, attached, fresh, guessed, linesOf, setting, turns } from "./common";
 
 export interface AcpOptions {
   /** What the helper calls it. */
@@ -109,8 +109,8 @@ async function* respond(helper: Helper, options: AcpOptions, turn: Turn): AsyncG
     const done = line.ask("session/prompt", { sessionId: session, prompt: await prompt(turn, apart ? [] : earlier, news, line.takes), ...(apart && { _meta: { earlier: turns(earlier, 100_000).map(({ role, content }) => ({ role, content })) } }) });
     const halt = () => line.tell("session/cancel", { sessionId: session });
     signal.addEventListener("abort", halt);
-    done.then(({ stopReason }) => events.end(stopReason === "refusal" ? new Error(`${options.label} declined to answer this.`) : stopReason === "max_tokens" ? new Error("The answer got too long. Ask for it in smaller parts.") : undefined), (e) => events.end(e));
-    line.lost.then((e) => events.end(e));
+    done.then(({ stopReason, usage }) => { line.rest(usage); events.end(stopReason === "refusal" ? new Error(`${options.label} declined to answer this.`) : stopReason === "max_tokens" ? new Error("The answer got too long. Ask for it in smaller parts.") : undefined); }, (e) => { line.rest(); events.end(e); });
+    line.lost.then((e) => { line.rest(); events.end(e); });
     yield* events.all();
   } catch (e) {
     if (signal.aborted) return;
@@ -166,7 +166,7 @@ class Line {
     const lines = linesOf(response.body), { value } = await lines.next(), { run, cwd } = JSON.parse(value ?? "{}") as { run: string; cwd: string };
     const line = new Line(helper, options, run, lines);
     line.stop = stop; line.cwd = cwd;
-    const { agentCapabilities: able = {} } = await line.ask("initialize", { protocolVersion: 1, clientInfo: { name: "chat-component", version: "0.1.0" }, clientCapabilities: { session: { cursors: {} } } });
+    const { agentCapabilities: able = {} } = await line.ask("initialize", { protocolVersion: 1, clientInfo: { name: "chat-component", version: "0.1.0" }, clientCapabilities: { session: { cursors: {}, tokenUsage: {} } } });
     line.able = able; line.takes = able.promptCapabilities ?? {};
     return line;
   }
@@ -218,6 +218,15 @@ class Line {
     return new Error(`${this.options.label} stopped in the middle of its work.`);
   }
 
+  /** Whether it has said what it has used, and how much it has written since. */
+  private told = false;
+  private letters = 0;
+  /** The answer is over. What it was in the middle of also counts, and some agents only say at the end what they have used. */
+  rest(usage?: Json): void {
+    if (!this.told && usage) this.hear({ type: "used", ...usedOf(usage) }); else if (this.told && this.letters) this.hear({ type: "used", input: 0, output: guessed(this.letters) });
+    this.told = true; this.letters = 0;
+  }
+
   private spoken: string | null = null;
   private steps = new Map<string, { title: string; ours: boolean }>();
   /** What it has said and done in this answer, by id. */
@@ -228,6 +237,14 @@ class Line {
       if (u.capabilities?.fork && u.anchor?.position === "after" && this.own.has(u.anchor.messageId ?? u.anchor.toolCallId)) this.ended(String(u.cursorId));
       return;
     }
+    if (u.sessionUpdate === "token_usage" && u.usage) {
+      const used = usedOf(u.usage, u.model);
+      // One that was stopped only knows how it began.
+      this.hear({ type: "used", ...used, output: Math.max(used.output, this.turn?.signal.aborted ? guessed(this.letters) : 0) });
+      this.told = true; this.letters = 0;
+      return;
+    }
+    if (u.content?.type === "text") this.letters += u.content.text.length;
     for (const id of [u.messageId, u.toolCallId]) if (id) this.own.add(id);
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") {
       // Another message is another paragraph.
@@ -267,6 +284,11 @@ class Line {
     }
     return { error: { code: -32601, message: "There is no such method." } };
   }
+}
+
+/** All tokens are in the total. Agents differ in whether those from the cache are among the input too. */
+function usedOf({ totalTokens = 0, outputTokens = 0, cachedReadTokens = 0, cachedWriteTokens = 0 }: Json, model?: string): Used {
+  return { input: Math.max(0, totalTokens - outputTokens - cachedReadTokens - cachedWriteTokens), output: outputTokens, cached: cachedReadTokens, stored: cachedWriteTokens, ...(model && { model }) };
 }
 
 /** Turns calls into something to loop over. */

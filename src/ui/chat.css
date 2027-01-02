@@ -41,6 +41,7 @@
 .when { flex: none; display: flex; align-items: center; gap: 6px; } .ui-dot.unread { background: var(--ui-accent); border-color: var(--ui-accent); }
 i.ui-working { flex: none; }
 .none { margin: 0; padding: 6px 8px; color: var(--ui-faint); font-size: var(--ui-size-small); }
+.usage { flex: none; margin: 0 var(--ui-space-2) var(--ui-space-2); color: var(--ui-soft); font-size: var(--ui-size-small); } .usage > summary { font-size: var(--ui-size-small); } .usage dl { margin: 0; padding: 2px 8px 0; } .usage dt { color: var(--ui-faint); } .usage dd { margin: 0 0 var(--ui-space-1); overflow-wrap: anywhere; } .usage p { margin: 0; padding: 0 8px 4px; color: var(--ui-faint); }
 .names { margin-block-end: var(--ui-space-2); }
 .entry.hit { flex-wrap: wrap; gap: 0 var(--ui-space-2); } .said { flex-basis: 100%; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; font-size: var(--ui-size-small); }
 mark { background: none; color: var(--ui-text); font-weight: var(--ui-weight-strong); }
@@ -100,7 +101,7 @@ mark { background: none; color: var(--ui-text); font-weight: var(--ui-weight-str
 .write.over { background: none; } .write.over :is(.tools, .chips) { display: none; }
 .tools { display: flex; align-items: center; gap: var(--ui-space-1); padding: 5px; } .tools .picker { flex: 0 1 auto; } .tools .ui-main { --ui-size-icon: 14px; } .tools .ui-main:disabled { opacity: 1; background: var(--ui-picked); border-color: transparent; color: var(--ui-soft); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--ui-space-1); margin: 8px 8px 0; } .chip { padding-inline-end: 2px; background: var(--ui-hover); } .chip > span { overflow: hidden; text-overflow: ellipsis; } .chip.wrong small { color: var(--ui-bad); } .chip .ui-button { --ui-size-control: 20px; --ui-size-icon: 12px; }
-.offline { flex: none; margin: 0 12px var(--ui-space-1); padding-block: 6px; }
+:is(.offline, .limit) { flex: none; margin: 0 12px var(--ui-space-1); padding-block: 6px; }
 
 /* ---- Menus ---- */
 ui-menu .both { flex: 1; } ui-menu .both small { display: block; margin: 0; } ui-menu > .ui-input { --ui-size-field: 30px; margin-block-end: 4px; }

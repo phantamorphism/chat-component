@@ -18,7 +18,7 @@ export async function until(what, test, ms = 15_000) {
 }
 const freePort = () => new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
-/** Speaks as much of Anthropic's API as it takes. `answer(body)` gives { text } or { tool, input } for a request. */
+/** Speaks as much of Anthropic's API as it takes. `answer(body)` gives { text } or { tool, input } for a request, and with `read` and `wrote` how many tokens that was. `refuse`: a status instead. */
 export async function model(answer) {
   const asked = [];
   const server = createServer(async (request, response) => {
@@ -30,14 +30,15 @@ export async function model(answer) {
     const m = JSON.parse(body);
     asked.push(m);
     const said = await answer(m), block = said.tool ? { type: "tool_use", id: `toolu_${asked.length}`, name: said.tool, input: {} } : { type: "text", text: "" };
+    if (said.refuse) { response.writeHead(said.refuse, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "No." } })); return; }
     if (!m.stream) { response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "msg_1", type: "message", role: "assistant", model: m.model, content: [{ type: "text", text: said.text ?? "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } })); return; }
     response.writeHead(200, { "content-type": "text/event-stream" });
     const event = (type, data) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-    event("message_start", { message: { id: `msg_${asked.length}`, type: "message", role: "assistant", model: m.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+    event("message_start", { message: { id: `msg_${asked.length}`, type: "message", role: "assistant", model: m.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: said.read ?? 1, output_tokens: 1 } } });
     event("content_block_start", { index: 0, content_block: block });
     for (const piece of said.tool ? [JSON.stringify(said.input)] : said.text.match(/\s*\S+/g) ?? [""]) { event("content_block_delta", { index: 0, delta: said.tool ? { type: "input_json_delta", partial_json: piece } : { type: "text_delta", text: piece } }); await sleep(said.slow ?? 0); }
     event("content_block_stop", { index: 0 });
-    event("message_delta", { delta: { stop_reason: said.stop ?? (said.tool ? "tool_use" : "end_turn"), stop_sequence: null }, usage: { output_tokens: 5 } });
+    event("message_delta", { delta: { stop_reason: said.stop ?? (said.tool ? "tool_use" : "end_turn"), stop_sequence: null }, usage: { output_tokens: said.wrote ?? 5 } });
     event("message_stop", {});
     response.end();
   });
@@ -70,6 +71,8 @@ export async function demo({ vars = {}, agents, main, data = mkdtempSync(join(tm
       turn: async (id) => { page.say({ t: "turn", id }); await until("the other version", () => page.messages.some((m) => m.id === id)); },
       /** What is on show: who, and the first words. */
       said: () => page.messages.map((m) => `${m.from.kind === "chat" ? m.from.name : m.from.kind}: ${page.text(m).split("\n")[0].slice(0, 30)}`),
+      /** What was used today. */
+      today: () => { const { answers, tokens, cost } = page.use.spans.find((s) => s.per === "day"); return { answers, tokens, cost }; },
       text: (m = page.messages.at(-1)) => m?.parts.filter((p) => p.type === "text").map((p) => p.text).join("") ?? "",
       /** The answer to what was sent last, when it's there. */
       done: (state = "done", ms) => until(`an answer that is ${state}`, () => { const m = page.messages.at(-1), at = page.messages.findIndex((x) => x.id === page.sent); return at >= 0 && page.messages.length - 1 > at && m.from.kind === "agent" && m.state === state && m; }, ms) };
@@ -84,6 +87,7 @@ export async function demo({ vars = {}, agents, main, data = mkdtempSync(join(tm
       if (m.t === "open" || m.t === "acts") page.acts = m.acts;
       if (m.t === "gone") page.chats = page.chats.filter((c) => c.id !== m.id);
       if (m.t === "desk") page.chats = m.chats;
+      if (m.t === "desk" || m.t === "use") page.use = m.use;
       if (m.t === "chat") { const at = page.chats.findIndex((c) => c.id === m.chat.id); if (at < 0) page.chats.push(m.chat); else page.chats[at] = m.chat; }
       if (page.frames.length === 1) resolve(page);
     };

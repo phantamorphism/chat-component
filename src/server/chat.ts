@@ -1,9 +1,10 @@
 // One chat: what was said in it, its files, and whoever is answering. Each is a Durable Object of its own, so a long
 // answer in one never holds up another, and it goes on when the page is closed.
 import { DurableObject } from "cloudflare:workers";
-import type { Agent, AgentEvent, Env, Found, Tool, Turn } from "../agent";
+import type { Agent, AgentEvent, Env, Found, Tool, Turn, Used } from "../agent";
+import { guessed, limitOf, reached } from "../limits";
 import { LIMITS } from "../protocol";
-import type { Acts, ChatAsk, ChatFrame, ChatState, FileInfo, Hit, Message, Part, Person, Pick } from "../protocol";
+import type { Acts, ChatAsk, ChatFrame, ChatState, FileInfo, Hit, Limit, Message, Part, Person, Pick, Use } from "../protocol";
 import { line, standsOf, toldIn } from "../versions";
 import type { Row } from "../versions";
 import { around, has, unmarked } from "../words";
@@ -17,6 +18,8 @@ export interface Setup {
   instructions(person: Person, env: any): string;
   /** How far the main chat goes by itself until somebody writes in it. null: it doesn't. */
   acts: { answers: number; tasks: number } | null;
+  limits(person: Person, env: any): Promise<Limit[]>;
+  price: ((used: Used & { agent: string }, env: any) => number | undefined) | null;
 }
 /** For whom the tools are: which chat, and who answers in it. */
 export interface About { chat: { id: string; name: string; main: boolean }; /** As people see it, such as "Claude Code". */ agent: string; /** Aborts when the answer is over, however it ended. */ over: AbortSignal }
@@ -32,12 +35,19 @@ interface Self { desk: string; id: string; name: string; main: boolean; pick: Pi
 /** A message as it is kept here. */
 interface Kept extends Message { /** The main chat was told what it says. */ told?: boolean; /** It was carried over from another version, and is the same as this one. */ as?: string }
 type Fresh = Omit<Kept, "seq">;
-interface Run { stop: AbortController; over: AbortController; message: Message; questions: Map<string, (answer: string) => void>; saved: number }
+interface Run { stop: AbortController; over: AbortController; message: Message; questions: Map<string, (answer: string) => void>; saved: number; count?: Count; /** Why it was ended from here. */ ended?: string }
+/** What an answer uses. This much is kept until that is settled, so that it also counts when the server goes away. `read`: how much there was to read, in tokens, as a guess. */
+interface Counted { account: string; desk: string; agent: string; model: string | null; read: number }
+interface Count extends Counted { limits: Limit[]; tokens: number; cost: number; /** The agent has said something of it. */ told: boolean; /** Done when the counter knows all of it. */ telling: Promise<void> }
+/** Nothing went wrong: somebody has used what they may. */
+class Reached extends Error {}
 
 export const UNNAMED = "New chat";
-const MEMORY = "memory:", PAGE = 60, CHUNK = 1024 * 1024, BEAT_MS = 25_000, SAVE_MS = 700, FOUND_MS = 10_000;
+const MEMORY = "memory:", COUNTED = "counted:", PAGE = 60, CHUNK = 1024 * 1024, BEAT_MS = 25_000, SAVE_MS = 700, FOUND_MS = 10_000;
 /** How long the main chat waits before it acts, so that results that come in together get one answer. */
 const GATHER_MS = 2500;
+/** How long an agent has after Stop to say what it has used. */
+const REST_MS = 2500;
 /** How many messages of one chat a search shows. */
 const HITS = 5;
 /** What is on show. The rest belongs to other versions of an edited message. */
@@ -71,6 +81,8 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
       if (this.self?.main && message.alone) this.self = { ...this.self, held: true };
       this.report();
     }
+    // What those have used counts as well. The host's prices are only there once this is through.
+    for (const [key, counted] of [...ctx.storage.kv.list<Counted>({ prefix: COUNTED })]) ctx.waitUntil(Promise.resolve().then(() => this.settled(key.slice(COUNTED.length), counted)).catch(console.error));
   }
 
   private get self(): Self | undefined { return this.ctx.storage.kv.get<Self>("self"); }
@@ -224,6 +236,10 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
         // What the last answer was to is still there, so it's asked again, and that answer goes.
         const [last] = this.read(SHOWN, "ORDER BY seq DESC LIMIT 1");
         if (this.run || last?.from.kind !== "agent" || last.state === "done") return;
+        // If a limit is reached, what there is of it stays.
+        const use = await this.setup.limits(person, this.env).then((limits) => counterOf(this.env, accountOf(person)).use(limits)).catch(() => null);
+        if (use && reached(use)) return void await this.desk.showUse(accountOf(person), use);
+        if (this.run || !this.self || this.read(SHOWN, "ORDER BY seq DESC LIMIT 1")[0]?.id !== last.id) return;
         this.self = { ...this.self!, person };
         return this.go("again");
       }
@@ -290,7 +306,9 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
     this.tellActs();
   }
   /** Called before the main chat gives another one something to do. */
-  private spend(run: Run): void {
+  private async spend(run: Run): Promise<void> {
+    const full = run.count?.limits.length && reached(await counterOf(this.env, run.count.account).use(run.count.limits));
+    if (full) throw new Error(`${limitOf(full)} is reached, so no chat can answer until there is a new one. Tell the person.`);
     const { self } = this, { acts } = this.setup;
     if (!run.message.alone || !self || !acts) return;
     const { answers, tasks } = self.alone ?? { answers: 0, tasks: 0 };
@@ -342,7 +360,7 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
 
   private async answer(run: Run): Promise<void> {
     const { message, stop: { signal } } = run;
-    let error: string | undefined;
+    let error: string | undefined, rest: Promise<void> | undefined;
     // Stop counts at once, also for an agent that doesn't listen.
     const stopped = new Promise<"stopped">((resolve) => signal.addEventListener("abort", () => resolve("stopped")));
     try {
@@ -351,20 +369,24 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
       if (!by) throw new Error(`Nobody can answer here yet. ${this.setup.agents.map((a) => a.needs).join(" ")}`);
       message.from.name = by.found.label;
       this.change(run);
+      await this.begun(run, self.person!, by.agent, by.found, self.pick.agent === by.agent.name ? self.pick.model : null);
+      if (signal.aborted) throw new Error("Stopped.");
       const events = by.found.respond(await this.turn(run, self, by.agent, by.found.label))[Symbol.asyncIterator]();
       for (;;) {
-        const next = await Promise.race([events.next(), stopped]);
-        if (next === "stopped") { Promise.resolve(events.return?.()).catch(() => {}); break; }
+        const coming = events.next(), next = await Promise.race([coming, stopped]);
+        if (next === "stopped") { rest = this.rest(run, coming, events); break; }
         if (next.done) break;
         this.take(run, typeof next.value === "string" ? { type: "text", text: next.value } : next.value);
       }
     } catch (e) {
-      if (!signal.aborted) { error = said(e); console.error(e); }
+      if (!signal.aborted) { error = said(e); if (!(e instanceof Reached)) console.error(e); }
     }
+    error ??= run.ended;
     run.over.abort();
+    this.ctx.waitUntil(this.settle(run, rest, !!error).catch(console.error));
     if (this.run !== run) return; // the chat was deleted, or what this was an answer to was edited
     this.run = null;
-    const done: Message = { ...closed(message), state: signal.aborted ? "stopped" : error ? "failed" : "done", ...(error && { error: cut(error, 1000) }) };
+    const done: Message = { ...closed(message), state: error ? "failed" : signal.aborted ? "stopped" : "done", ...(error && { error: cut(error, 1000) }) };
     if (!done.from.name) done.from.name = "Chat";
     this.put(done);
     this.show(null);
@@ -385,6 +407,7 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
       messages: this.read(`seq < ? AND ${SHOWN}`, "ORDER BY seq DESC LIMIT 400", run.message.seq).reverse(),
       tools: [...tools.map(({ name, description, input }) => ({ name, description, input })), ASK],
       call: async (name, input) => {
+        if (await this.full(run)) return { text: "Stopped.", failed: true };
         if (name === ASK.name) {
           const { question, options } = (input ?? {}) as { question?: unknown; options?: unknown };
           if (typeof question !== "string" || !question.trim()) return { text: "question: write what to ask", failed: true };
@@ -430,6 +453,7 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
 
   /** Something from whoever answers. After Stop nothing of it counts any more. */
   private take(run: Run, event: AgentEvent): void {
+    if (event.type === "used") return this.count(run, event); // this does, whatever has happened since
     if (this.run !== run || run.stop.signal.aborted) return;
     const { message } = run, { parts } = message;
     if (event.type === "activity") return this.show(cut(String(event.text), 200));
@@ -456,6 +480,81 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
     this.say({ t: "message", message: run.message });
   }
   private show(text: string | null): void { if (text !== this.activity) this.say({ t: "activity", text: this.activity = text }); }
+
+  // ---- What it uses. The sums are in count.ts, and what a limit is in ../limits.ts. ----
+
+  /** Before an answer begins it's counted. Fails if a limit is reached. */
+  private async begun(run: Run, person: Person, agent: Agent, found: Found, model: string | null): Promise<void> {
+    const limits = await this.setup.limits(person, this.env), { id, seq } = run.message, { storage } = this.ctx;
+    if (limited(limits, "cost") && !found.costs && !this.setup.price) throw new Error(`${found.label} doesn't say what it costs, and money is limited here. Whoever runs this app has to give a price for it.`);
+    const { n } = storage.sql.exec<{ n: number }>(`SELECT COALESCE(SUM(LENGTH(body)), 0) AS n FROM messages WHERE ${SHOWN} AND seq < ?`, seq).one();
+    if (this.run !== run) throw new Error("Stopped.");
+    const counted: Counted = { account: accountOf(person), desk: this.self!.desk, agent: agent.name, model, read: guessed(n) };
+    storage.kv.put(`${COUNTED}${id}`, counted);
+    const { may, use } = await counterOf(this.env, counted.account).begin(id, limits);
+    if (!may) { storage.kv.delete(`${COUNTED}${id}`); this.showUse(counted, use); throw new Reached(`${limitOf(reached(use)!)} is reached.`); }
+    run.count = { ...counted, limits, tokens: 0, cost: 0, told: run.stop.signal.aborted, telling: Promise.resolve() };
+    this.showUse(counted, use);
+  }
+  /** The agent has said what it has used. */
+  private count(run: Run, event: Used): void {
+    const { count } = run;
+    if (!count) return;
+    const cost = this.cost(count, event);
+    count.told = true;
+    count.tokens += tokensOf(event);
+    count.cost += cost ?? 0;
+    if (cost === null && limited(count.limits, "cost")) this.end(run, `There is no price here for ${event.model ?? count.model ?? count.agent}, and money is limited. Whoever runs this app has to give one.`);
+    const { tokens, cost: all } = count;
+    count.telling = count.telling.then(async () => this.showUse(count, await counterOf(this.env, count.account).took(run.message.id, { tokens, cost: all }, false, count.limits))).catch(console.error);
+  }
+  private cost({ agent, model }: Counted, used: Used): number | null {
+    let cost = used.cost;
+    try { cost ??= this.setup.price?.({ ...used, model: used.model ?? model ?? undefined, agent }, this.env); } catch (e) { console.error(e); } // then there is none
+    return typeof cost === "number" && cost >= 0 ? cost : null;
+  }
+  /** Whether tokens or money are used up in the middle of an answer. Then it ends here, before the model is asked once more. */
+  private async full(run: Run): Promise<boolean> {
+    const { count } = run;
+    if (!count || !(limited(count.limits, "tokens") || limited(count.limits, "cost"))) return false;
+    await new Promise((r) => setTimeout(r)); // what it has used may have come in the same moment as the call
+    await count.telling;
+    const at = reached(await counterOf(this.env, count.account).use(count.limits), ["tokens", "cost"]);
+    if (at) this.end(run, `${limitOf(at)} was reached in the middle of this.`);
+    return !!at;
+  }
+  private end(run: Run, why: string): void { if (!run.stop.signal.aborted) { run.ended = why; run.stop.abort(); } }
+  /** After Stop an agent can still say what it has used, and nothing else of it counts. */
+  private async rest(run: Run, next: Promise<IteratorResult<AgentEvent | string>>, events: AsyncIterator<AgentEvent | string>): Promise<void> {
+    const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), REST_MS));
+    for (;;) {
+      const got = await Promise.race([next, late]).catch(() => null);
+      if (!got || got.done) break;
+      if (typeof got.value !== "string" && got.value.type === "used") this.count(run, got.value);
+      next = events.next();
+    }
+    Promise.resolve(events.return?.()).catch(() => {});
+  }
+  /** An answer is over, however it ended. One that failed before there was anything of it isn't counted. */
+  private async settle(run: Run, rest: Promise<void> | undefined, failed: boolean): Promise<void> {
+    const { count, message } = run;
+    await rest;
+    if (!count) return;
+    await count.telling;
+    if (!failed || count.tokens || count.cost || message.parts.length) return this.settled(message.id, count, count);
+    const use = await counterOf(this.env, count.account).drop(message.id, count.limits);
+    this.ctx.storage.kv.delete(`${COUNTED}${message.id}`);
+    this.showUse(count, use);
+  }
+  /** If nobody has said what it was, such as when the server went away, it's a guess. */
+  private async settled(id: string, counted: Counted, count?: Count): Promise<void> {
+    const [message] = this.read("id = ?", "", id), guess: Used = { input: counted.read, output: guessed(message ? plain(message).length : 0) };
+    const taken = count?.told ? count : { tokens: tokensOf(guess), cost: this.cost(counted, guess) ?? 0 };
+    const use = await counterOf(this.env, counted.account).took(id, { tokens: taken.tokens, cost: taken.cost }, !count?.told, count?.limits ?? []);
+    this.ctx.storage.kv.delete(`${COUNTED}${id}`);
+    if (count) this.showUse(counted, use);
+  }
+  private showUse({ account, desk }: Counted, use: Use): void { this.ctx.waitUntil(this.env.CHAT_DESKS.getByName(desk).showUse(account, use).catch(console.error)); }
 
   // ---- Versions. What they are is in ../versions.ts. ----
 
@@ -622,6 +721,15 @@ const ABOUT_ACTING = `When there are only results since your last answer, nobody
 /** Every agent has this one, so a question looks the same whoever asks it, with answers to press. */
 const ASK = { name: "ask_person", description: "Ask the person a question and wait for the answer. Only when a wrong guess would cost them something.",
   input: { type: "object", required: ["question"], properties: { question: { type: "string" }, options: { type: "array", maxItems: 8, items: { type: "string" }, description: "Short answers to press, when there are a few obvious ones. They can always write their own" } } } };
+
+/** Whose use it is. */
+export const accountOf = (person: Person): string => person.account ?? person.id;
+/** The object that counts for an account. It's a desk without chats, so that hosts need no third class. A desk with chats can't have a slash in its name. */
+export const counterOf = (env: ChatEnv, account: string) => env.CHAT_DESKS.getByName(`use/${account}`);
+const limited = (limits: Limit[], kind: "tokens" | "cost"): boolean => limits.some((l) => l[kind] !== undefined);
+const whole = (n: unknown): number => (typeof n === "number" && n > 0 && Number.isFinite(n) ? n : 0);
+/** What is read from a cache costs next to nothing, and an agent reads all of a chat from there again and again. */
+const tokensOf = ({ input, output, stored }: Used): number => whole(input) + whole(output) + whole(stored);
 
 /** Whose connection this is. null when their time is up: then it is closed, and nothing more is sent over it or taken from it. */
 export function here(socket: WebSocket): Person | null {
