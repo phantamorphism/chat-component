@@ -1,8 +1,8 @@
 // Editing as somebody does it in the page, with the demo's scripted agent and the real server behind it. jsdom lays nothing out, so this is about what is there, the keyboard, and what is sent.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { JSDOM, VirtualConsole } from "jsdom";
 import { demo, sleep, until } from "./lib.mjs";
+import { windowOf } from "./page.mjs";
 
 let it, list;
 before(async () => { it = await demo({ vars: { CHAT_AGENT: "scripted" } }); list = await it.connect(""); });
@@ -10,18 +10,9 @@ after(() => it.stop());
 
 /** A window with the chat in it, on a chat of its own. */
 async function open(t, id, { frames = true } = {}) {
-  const problems = [], { window } = new JSDOM("<body></body>", { url: `${it.base}/`, runScripts: "outside-only", virtualConsole: new VirtualConsole().on("jsdomError", (e) => problems.push(e.message)) }), { document } = window;
-  window.requestAnimationFrame = frames ? (run) => window.setTimeout(run, 1) : () => 1;
-  window.cancelAnimationFrame = frames ? (n) => window.clearTimeout(n) : () => {};
-  window.ResizeObserver = class { observe() {} disconnect() {} };
-  window.matchMedia ??= () => ({ matches: false });
-  window.CSSStyleSheet.prototype.replaceSync ??= () => {};
-  window.crypto.randomUUID ??= () => crypto.randomUUID();
-  window.fetch = (at, how) => fetch(new URL(at, it.base), how);
-  window.eval((await (await fetch(`${it.base}/chat/chat.js`)).text()).replace(/\bexport\s*\{[^}]*\};?\s*$/, "")); // jsdom knows no modules
+  const window = await windowOf(t, it.base, { frames }), { document } = window;
   document.body.innerHTML = `<chat-box src="/chat" form="floating" open chat="${id}"></chat-box>`;
   const box = document.querySelector("chat-box"), root = box.shadowRoot, $ = (s, of = root) => of.querySelector(s), all = (s) => [...root.querySelectorAll(s)];
-  t.after(() => { box.remove(); window.close(); assert.deepEqual(problems, []); });
   const field = $(".write textarea");
   const page = {
     window, box, root, $, all, field,

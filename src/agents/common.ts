@@ -14,7 +14,7 @@ export const setting = (env: Env, name: string): string | undefined => { const v
 export function written(message: Message): string {
   const lines = message.parts.flatMap((p) => {
     if (p.type === "text") return p.text;
-    if (p.type === "context") return `<context label=${JSON.stringify(p.label)}>\n${p.text.replaceAll("</context", "<\\/context")}\n</context>`;
+    if (p.type === "context") return `<context label=${JSON.stringify(p.label)}${p.thing === undefined ? "" : ` pointed-at=${JSON.stringify(p.thing)}`}>\n${p.text.replaceAll("</context", "<\\/context")}\n</context>`;
     if (p.type === "file") return `[File: ${p.name}, ${p.mime}, ${p.size} bytes]`;
     if (p.type === "stands") return `[This chat was edited. In a version that is no longer part of it, this was already done, and nobody has undone it: ${[...p.done.map((d) => JSON.stringify(d)), ...p.chats.map((c) => `gave the chat ${JSON.stringify(c.name)}, id ${c.id}, something to do`)].join("; ")}. Look at how it stands before you do any of it again.]`;
     if (p.type === "question") return `${p.text}\n[They answered: ${p.answer ?? "nothing"}]`;

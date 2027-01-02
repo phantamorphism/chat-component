@@ -37,7 +37,7 @@ export type Part =
   | { type: "text"; text: string }
   | { type: "file"; id: string; name: string; mime: string; size: number }
   /** What the page around the chat sent along: what is open there, or selected. */
-  | { type: "context"; label: string; text: string }
+  | { type: "context"; label: string; text: string; /** The person has pointed at this in the page, and it is what their words are about. Its id, as the page knows it. */ thing?: string }
   /** Something the agent did. */
   | { type: "step"; id: string; title: string; state: "running" | "done" | "failed"; detail?: string; /** It only looked at something, so nothing is different after it. */ reads?: boolean; /** The answer ended in the middle of it, so it may be done or not. */ cut?: boolean }
   /** The agent waits for this answer. */
@@ -146,7 +146,7 @@ export type ChatFrame =
   | { t: "host"; name: string; detail: unknown };
 /** From the page, about one chat. */
 export type ChatAsk =
-  | { t: "send"; /** Made by the page, so that sending twice is sending once. */ id: string; text: string; files: FileInfo[]; context: { label: string; text: string } | null; /** The message that this is a new version of. What came after that one is no longer on show, and this one is answered. */ edits?: string }
+  | { t: "send"; /** Made by the page, so that sending twice is sending once. */ id: string; text: string; files: FileInfo[]; context: { label: string; text: string } | null; /** What the person has pointed at in the page. */ thing?: { id: string; label: string; text: string }; /** The message that this is a new version of. What came after that one is no longer on show, and this one is answered. */ edits?: string }
   /** Shows the version with this message in it. Not while somebody answers. */
   | { t: "turn"; id: string }
   | { t: "stop" }

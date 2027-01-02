@@ -14,19 +14,27 @@
   main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 28px clamp(20px, 6vw, 84px) 0; }
   main header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; color: var(--soft); }
   h1 { font: inherit; font-weight: 500; margin: 0; }
-  textarea { flex: 1; width: 100%; max-width: 68ch; margin-top: 22px; border: 0; outline: 0; resize: none; background: none; color: inherit; font: 16.5px/1.65 "Geist", system-ui, sans-serif; }
-  .changed { animation: changed 1.6s; } @keyframes changed { from { background: light-dark(#fdf0b8, #4d431a); } }
+  .paper { flex: 1; position: relative; max-width: 68ch; margin-top: 22px; font: 16.5px/1.65 "Geist", system-ui, sans-serif; }
+  /* A textarea doesn't say where its lines are. So they lie under it once more, unseen, in the same letters and the same room. */
+  .paper > * { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; overflow: hidden auto; scrollbar-gutter: stable; font: inherit; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word; }
+  textarea { outline: 0; resize: none; background: none; color: inherit; }
+  #lines { visibility: hidden; pointer-events: none; }
+  kbd { font: inherit; }
 </style>
 <main>
   <header><h1>Launch note</h1><span id="state">Saved</span></header>
-  <textarea id="note" aria-label="Note" spellcheck="false"></textarea>
+  <div class="paper"><div id="lines" aria-hidden="true"></div><textarea id="note" aria-label="Note" spellcheck="false"></textarea></div>
 </main>
 <chat-box src="/chat" form="floating"></chat-box>
 <script type="module">
-  const note = document.querySelector("#note"), state = document.querySelector("#state"), box = document.querySelector("chat-box");
-  const load = async () => { note.value = await fetch("/note").then((r) => r.text()); };
+  const note = document.querySelector("#note"), lines = document.querySelector("#lines"), state = document.querySelector("#state"), box = document.querySelector("chat-box");
+  const load = async () => {
+    const text = await fetch("/note").then((r) => r.text()), { selectionStart, selectionEnd, scrollTop } = note;
+    note.value = text; note.setSelectionRange(selectionStart, selectionEnd); note.scrollTop = scrollTop;
+    lay();
+  };
   let timer;
-  note.oninput = () => { state.textContent = "Writing"; clearTimeout(timer); timer = setTimeout(async () => { await fetch("/note", { method: "PUT", body: note.value }); state.textContent = "Saved"; }, 400); };
+  note.oninput = () => { lay(); state.textContent = "Writing"; clearTimeout(timer); timer = setTimeout(async () => { await fetch("/note", { method: "PUT", body: note.value }); state.textContent = "Saved"; }, 400); };
 
   // What the page has open goes along with each message: the marked words if there are some, or the whole note.
   box.context = () => {
@@ -34,10 +42,38 @@
     return marked ? { label: `“${marked.slice(0, 40)}${marked.length > 40 ? "…" : ""}”`, text: `Marked in the note: ${marked}\n\nThe whole note:\n${note.value}` } : { label: "Launch note", text: note.value };
   };
   note.onselect = () => box.refresh();
+  // What can be pointed at: each line, and the note they are part of. A line keeps its id when it changes or moves, so that
+  // the chat knows it again: those before and after what has changed are the same ones.
+  let ids = [], count = 0;
+  const lay = () => {
+    const now = note.value.split("\n"), was = [...lines.children].map((el) => el.textContent.slice(0, -1)), old = ids;
+    let start = 0, end = 0;
+    while (start < was.length && start < now.length && was[start] === now[start]) start++;
+    while (end < was.length - start && end < now.length - start && was.at(-1 - end) === now.at(-1 - end)) end++;
+    const changed = old.slice(start, old.length - end);
+    ids = now.map((_, i) => (i < start ? old[i] : i >= now.length - end ? old[i - now.length + old.length] : changed[i - start]) ?? `line-${++count}`);
+    lines.replaceChildren(...now.map((line) => Object.assign(document.createElement("div"), { textContent: `${line}\n` })));
+    lines.scrollTop = note.scrollTop;
+  };
+  note.onscroll = () => { lines.scrollTop = note.scrollTop; };
+  box.things = () => [
+    { id: "note", label: "The whole note", text: note.value, at: note },
+    ...note.value.split("\n").map((line, i) => ({ line, i })).filter(({ line }) => line.trim()).map(({ line, i }) => ({
+      id: ids[i], of: "note", label: `“${line.length > 60 ? `${line.slice(0, 60)}…` : line}”`, text: `Line ${i + 1} of the note:\n${line}`, at: lines.children[i],
+      show: () => { const { offsetTop, offsetHeight } = lines.children[i]; if (offsetTop < note.scrollTop || offsetTop + offsetHeight > note.scrollTop + note.clientHeight) note.scrollTop = offsetTop - 40; },
+    })),
+  ];
+  // Ctrl or ⌘ and K points at the line one is in.
+  addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() !== "k" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    const at = ids[note.value.slice(0, note.selectionStart).split("\n").length - 1];
+    box.point(document.activeElement === note ? at : undefined);
+  });
   box.suggestions = [{ label: "What can this do?" }, { label: "Start two chats at once", text: "start Venue: ask what the hall costs; start Printing: find a price for 200 programmes" }, { label: "Add a line to the note", text: 'put "Book the band" in the note' }];
 
   // A tool has changed the note, so the page shows it.
-  box.addEventListener("chat-host", async (e) => { if (e.detail.name === "note-changed") { await load(); note.classList.remove("changed"); void note.offsetWidth; note.classList.add("changed"); } });
+  box.addEventListener("chat-host", async (e) => { if (e.detail.name === "note-changed") await load(); });
   await load();
 </script>
 </html>

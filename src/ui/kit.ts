@@ -10,6 +10,8 @@ export function fill(el: Element, ...children: Child[]): void { el.replaceChildr
 
 const sheets = new Map<string, CSSStyleSheet>();
 const sheet = (css: string) => { let is = sheets.get(css); if (!is) { is = new CSSStyleSheet(); is.replaceSync(css); sheets.set(css, is); } return is; };
+/** The names of Palette's tokens. */
+export const tokenNames = [...new Set([...tokens.matchAll(/--page(-ui-[\w-]+):var\(/g)].map((m) => `-${m[1]}`))];
 /** Gives a shadow root Palette's tokens and looks, and then a stylesheet of its own. They count inside whatever has the class `ui`. */
 export function dress(root: ShadowRoot, css: string): void {
   useStyles(root);
@@ -22,6 +24,19 @@ export function dress(root: ShadowRoot, css: string): void {
  */
 export function face(name: string): HTMLElement { return h("ui-avatar", { name, kind: "agent", style: "--ui-avatar: 20px" }); }
 
+/**
+ * The sign that something can be changed here by saying so, and the only place that says what it looks like. It isn't
+ * designed yet, so this is the plain shape that Palette gives an agent: round, with one sharp corner. working: it's being done.
+ */
+export function mark(working = false): Element { return drawn("M12 0a12 12 0 0 1 0 24H.6A.6.6 0 0 1 0 23.4V12A12 12 0 0 1 12 0z", `mark${working ? " working" : ""}`); }
+function drawn(d: string, className: string): Element {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", className);
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
+}
+
 /** Drawings that Palette lacks. defineIcons() doesn't help: if the page has loaded Palette too, its copy does the drawing and wouldn't know them. */
 const OWN = {
   beside: "M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM14.5 4.5v15",
@@ -31,12 +46,7 @@ const OWN = {
 };
 export type Icon = keyof typeof OWN | "attach" | "chat" | "check" | "close" | "copy" | "down" | "edit" | "end" | "left" | "page" | "plus" | "refresh" | "right" | "send" | "side" | "stop";
 export function icon(name: Icon): Element {
-  if (!(name in OWN)) return drawing(name);
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "own-icon");
-  path.setAttribute("d", OWN[name as keyof typeof OWN]);
-  svg.append(path);
-  return svg;
+  return name in OWN ? drawn(OWN[name as keyof typeof OWN], "own-icon") : drawing(name);
 }
 /** A button with only a drawing. Its name is a plain title: data-ui-tip shows it in the page, where Palette's styles may not be. */
 export function iconButton(name: Icon, label: string, onclick: (e: MouseEvent) => void, className = ""): HTMLButtonElement {

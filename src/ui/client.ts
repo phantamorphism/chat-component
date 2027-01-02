@@ -214,12 +214,13 @@ export class OpenChat extends Store {
     }
     this.changed();
   }
-  /** `edits`: the message that this is a new version of. The old one is kept, with what came after it. */
-  send(text: string, files: FileInfo[] = [], context: { label: string; text: string } | null = null, edits?: string): void {
-    const ask = { t: "send" as const, id: crypto.randomUUID(), text, files, context, ...(edits && { edits }) };
+  /** `edits`: the message that this is a new version of. The old one is kept, with what came after it. `thing`: what in the page it's about. Gives back its id. */
+  send(text: string, files: FileInfo[] = [], context: { label: string; text: string } | null = null, edits?: string, thing?: { id: string; label: string; text: string }): string {
+    const ask = { t: "send" as const, id: crypto.randomUUID(), text, files, context, ...(thing && { thing }), ...(edits && { edits }) };
     this.unsent.push(ask);
     this.wire.say(ask); // if this gets lost, it goes again with the next connection, and the server knows it by its id
     this.changed();
+    return ask.id;
   }
   /** Shows the version that this message is in, to everybody who has the chat open. Not while somebody answers. */
   turn(id: string): void { this.wire.say({ t: "turn", id }); }
