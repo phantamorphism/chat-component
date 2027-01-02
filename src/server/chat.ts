@@ -607,7 +607,9 @@ export abstract class ChatObject extends DurableObject<ChatEnv> {
     if (!self) return;
     const [last] = this.read(SHOWN, "ORDER BY seq DESC LIMIT 1");
     const state: ChatState = this.run ? (this.run.questions.size ? "waiting" : "working") : last && ["failed", "cut"].includes(last.state) ? "failed" : "idle";
-    this.ctx.waitUntil(this.desk.stands(self.id, { state, ...(last && { seq: last.seq, at: last.at, last: cut((last.parts.findLast((p) => p.type === "text")?.text ?? plain(last)).replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").trim(), 120) }) }).catch(console.error));
+    // Where something was edited, the list has to know which messages are on show, to know who has read them.
+    const line = this.read("first IS NOT NULL", "LIMIT 1").length ? this.ctx.storage.sql.exec<{ seq: number }>(`SELECT seq FROM messages WHERE ${SHOWN}`).toArray().map((r) => r.seq) : undefined;
+    this.ctx.waitUntil(this.desk.stands(self.id, { state, ...(line && { line }), ...(last && { seq: last.seq, at: last.at, last: cut((last.parts.findLast((p) => p.type === "text")?.text ?? plain(last)).replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").trim(), 120) }) }).catch(console.error));
   }
 }
 
